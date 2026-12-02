@@ -309,11 +309,16 @@ func newScheduler(audio_r, video_r io.Reader) *scheduler {
 	audioDurNs := (samplesPerFrame * nano_per_second) / sampleRate
 	videoDurNs := int64(nano_per_second / 25)
 
+	var audioInChan chan frameReadResult
+	if audio_r != nil {
+		audioInChan = startAudioLexerWrapper(audio_r)
+	}
+
 	return &scheduler{
 		AudioDuration: audioDurNs,
 		VideoDuration: videoDurNs,
 		// Launch the wrappers for the unmodified lexers:
-		AudioInChan: startAudioLexerWrapper(audio_r),
+		AudioInChan: audioInChan,
 		VideoInChan: startVideoLexerWrapper(video_r),
 	}
 }
@@ -321,6 +326,7 @@ func newScheduler(audio_r, video_r io.Reader) *scheduler {
 // Run outputs synced audio and video to the encoder using the scheduler.
 func (s *scheduler) Run(enc *flv.Encoder) {
 	var (
+		startTime    time.Time
 		currentPTS   int64 = 0
 		nextAudioPTS int64 = 0
 		nextVideoPTS int64 = 0
@@ -375,7 +381,10 @@ func (s *scheduler) Run(enc *flv.Encoder) {
 
 		// C: Timing Logic: The master clock tick
 		case tickTime := <-ticker.C:
-			currentPTS = tickTime.UnixNano()
+			if startTime.IsZero() {
+				startTime = tickTime
+			}
+			currentPTS = tickTime.Sub(startTime).Nanoseconds()
 
 			// --- C1. Output Audio (If due and buffered) ---
 			if currentPTS >= nextAudioPTS && audioBuffer != nil {
@@ -400,18 +409,15 @@ func (s *scheduler) Run(enc *flv.Encoder) {
 	}
 }
 
-// TestFromFile tests streaming from an video file comprising raw H.264 and an audio file containing an ADTS stream.
+// TestFromFile tests streaming from a video file comprising raw H.264 and an optional audio file containing an ADTS stream.
 // The test video file is supplied via the RTMP_TEST_VIDEO_FILE environment variable.
-// The test audio file is supplied via the RTMP_TEST_AUDIO_FILE environment variable.
+// The test audio file is optionally supplied via the RTMP_TEST_AUDIO_FILE environment variable; if omitted, dummy audio is sent.
 func TestFromFile(t *testing.T) {
 	testLog(0, "TestFromFile")
 	testVideoFile := os.Getenv("RTMP_TEST_VIDEO_FILE")
 	testAudioFile := os.Getenv("RTMP_TEST_AUDIO_FILE")
 	if testVideoFile == "" {
 		t.Skip("Skipping TestFromFile since no RTMP_TEST_VIDEO_FILE")
-	}
-	if testAudioFile == "" {
-		t.Skip("Skipping TestFromFile since no RTMP_TEST_AUDIO_FILE")
 	}
 	if testKey == "" {
 		t.Skip("Skipping TestFromFile since no RTMP_TEST_KEY")
@@ -425,11 +431,16 @@ func TestFromFile(t *testing.T) {
 		t.Errorf("Open failed with error: %v", err)
 	}
 	defer vidFile.Close()
-	audioFile, err := os.Open(testAudioFile)
-	if err != nil {
-		t.Errorf("Open failed with error: %v", err)
+
+	var audioReader io.Reader
+	if testAudioFile != "" {
+		audioFile, err := os.Open(testAudioFile)
+		if err != nil {
+			t.Fatalf("Open failed with error: %v", err)
+		}
+		defer audioFile.Close()
+		audioReader = audioFile
 	}
-	defer audioFile.Close()
 
 	rs := &rtmpSender{conn: c}
 	// Pass RTMP session and run at 25 FPS.
@@ -437,8 +448,8 @@ func TestFromFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create encoder: %v", err)
 	}
-	flvEncoder.SetDummyAudio(false)
-	sched := newScheduler(audioFile, vidFile)
+	flvEncoder.SetDummyAudio(audioReader == nil)
+	sched := newScheduler(audioReader, vidFile)
 	sched.Run(flvEncoder)
 
 	err = c.Close()

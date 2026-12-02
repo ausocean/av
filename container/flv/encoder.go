@@ -23,6 +23,8 @@ package flv
 import (
 	"io"
 	"time"
+
+	"github.com/ausocean/av/codec/h264"
 )
 
 const (
@@ -98,95 +100,11 @@ const (
 	paramSet    = 8
 )
 
-// isKeyFrame returns true if the passed frame data represents that of a keyframe
-// FIXME(kortschak): Clarify and document the logic of this functions.
-func isKeyFrame(frame []byte) bool {
-	sc := frameScanner{buf: frame}
-	for {
-		b, ok := sc.readByte()
-		if !ok {
-			return false
-		}
-		for i := 1; b == 0x00 && i < 4; i++ {
-			b, ok = sc.readByte()
-			if !ok {
-				return false
-			}
-			if b != 0x01 || (i != 3 && i != 2) {
-				continue
-			}
-
-			b, ok = sc.readByte()
-			if !ok {
-				return false
-			}
-			switch nalTyp := b & 0x1f; nalTyp {
-			case idrPic:
-				return true
-			case nonIdrPic:
-				return false
-			}
-		}
-	}
-	return false
-}
-
-// isSequenceHeader returns true if the passed frame data represents that of a
-// a sequence header.
-// FIXME(kortschak): Clarify and document the logic of this functions.
-func isSequenceHeader(frame []byte) bool {
-	sc := frameScanner{buf: frame}
-	for {
-		b, ok := sc.readByte()
-		if !ok {
-			return false
-		}
-		for i := 1; b == 0x00 && i != 4; i++ {
-			b, ok = sc.readByte()
-			if !ok {
-				return false
-			}
-			if b != 0x01 || (i != 2 && i != 3) {
-				continue
-			}
-
-			b, ok = sc.readByte()
-			if !ok {
-				return false
-			}
-			switch nalTyp := b & 0x1f; nalTyp {
-			case suppEnhInf, seqParamSet, paramSet:
-				return true
-			case nonIdrPic, idrPic:
-				return false
-			}
-		}
-	}
-}
-
-type frameScanner struct {
-	off int
-	buf []byte
-}
-
-func (s *frameScanner) readByte() (b byte, ok bool) {
-	if s.off >= len(s.buf) {
-		return 0, false
-	}
-	b = s.buf[s.off]
-	s.off++
-	return b, true
-}
-
-// Write takes raw h264 and encodes into flv, then
-// writes to the encoders io.Writer destination.
+// Write takes raw h264 (Annex B) and encodes into FLV (AVCC), then
+// writes to the encoder's io.Writer destination.
 // It implements the io.Writer interface.
 func (e *Encoder) Write(videoFrame []byte) (int, error) {
-	var (
-		frameType    byte
-		packetType   byte
-		totalWritten int
-	)
+	var totalWritten int
 
 	if e.start.IsZero() {
 		// This is the first frame, so write the PreviousTagSize0.
@@ -201,47 +119,78 @@ func (e *Encoder) Write(videoFrame []byte) (int, error) {
 		}
 	}
 	timeStamp := e.getNextTimestamp()
-	if isKeyFrame(videoFrame) {
-		frameType = KeyFrameType
-	} else {
-		frameType = InterFrameType
-	}
-	if isSequenceHeader(videoFrame) {
-		packetType = SequenceHeader
-	} else {
-		packetType = AVCNALU
+
+	// Classify NALUs in this access unit so we can emit an AVC sequence header
+	// (AVCDecoderConfigurationRecord) when SPS/PPS are present and AVCC-framed
+	// NALUs for video slices or standalone non-parameter NALUs.
+	nalus := h264.SplitAnnexBNALUs(videoFrame)
+	var spss, ppss [][]byte
+	var hasVCL, hasIDR bool
+	for _, n := range nalus {
+		switch n[0] & 0x1f {
+		case seqParamSet:
+			spss = append(spss, n)
+		case paramSet:
+			ppss = append(ppss, n)
+		case idrPic:
+			hasVCL = true
+			hasIDR = true
+		case nonIdrPic:
+			hasVCL = true
+		}
 	}
 
-	tag := VideoTag{
-		TagType:           uint8(VideoTagType),
-		DataSize:          uint32(len(videoFrame)) + DataHeaderLength,
-		Timestamp:         timeStamp,
-		TimestampExtended: NoTimestampExtension,
-		FrameType:         frameType,
-		Codec:             H264,
-		PacketType:        packetType,
-		CompositionTime:   0,
-		Data:              videoFrame,
-		PrevTagSize:       uint32(videoHeaderSize + len(videoFrame)),
+	writeVideoTag := func(frameType, packetType byte, payload []byte) error {
+		tag := VideoTag{
+			TagType:           uint8(VideoTagType),
+			DataSize:          uint32(len(payload)) + DataHeaderLength,
+			Timestamp:         timeStamp,
+			TimestampExtended: NoTimestampExtension,
+			FrameType:         frameType,
+			Codec:             H264,
+			PacketType:        packetType,
+			CompositionTime:   0,
+			Data:              payload,
+			PrevTagSize:       uint32(videoHeaderSize + len(payload)),
+		}
+		written, err := e.dst.Write(tag.Bytes())
+		totalWritten += written
+		return err
 	}
-	written, err := e.dst.Write(tag.Bytes())
-	totalWritten += written
-	if err != nil {
-		return totalWritten, err
+
+	// FLV/RTMP requires AVC sequence headers (AVCPacketType=0) to carry
+	// KeyFrameType (0x17) and an AVCDecoderConfigurationRecord payload.
+	if len(spss) > 0 && len(ppss) > 0 {
+		if err := writeVideoTag(KeyFrameType, SequenceHeader, h264.BuildAVCDecoderConfig(spss, ppss)); err != nil {
+			return totalWritten, err
+		}
+	}
+
+	// Emit an AVCNALU tag (AVCPacketType=1) with 4-byte length-prefixed NALUs
+	// if the frame contains coded video slices (VCL) or if it did not already
+	// produce a complete SPS+PPS sequence header.
+	if hasVCL || (len(spss) == 0 || len(ppss) == 0) && len(nalus) > 0 {
+		frameType := byte(InterFrameType)
+		if hasIDR {
+			frameType = KeyFrameType
+		}
+		if err := writeVideoTag(frameType, AVCNALU, h264.EncodeAVCCNALUs(nalus)); err != nil {
+			return totalWritten, err
+		}
 	}
 
 	// Do we need to send some dummy audio as well?
 	if e.dummyAudio {
 		// Do we need to send an audio specific config first?
 		if !e.audioConfigSent {
-			written, err = e.WriteAudio(dummyCSC)
+			written, err := e.WriteAudio(dummyCSC)
 			totalWritten += written
 			if err != nil {
 				return totalWritten, err
 			}
 			e.audioConfigSent = true
 		}
-		written, err = e.WriteAudio(dummyDataPacket)
+		written, err := e.WriteAudio(dummyDataPacket)
 		totalWritten += written
 		if err != nil {
 			return totalWritten, err
