@@ -1,0 +1,46 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Stereo focus preview",
+			"type": "shell",
+			"command": "env",
+			"args": [
+				"PYTHONPATH=src",
+				"${workspaceFolder}/.venv/bin/python",
+				"-m",
+				"stereo_camera.cli",
+				"--config",
+				"config/example.json",
+				"preview",
+				"--port",
+				"8080",
+				"--external-trigger",
+				"--fps",
+				"30"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Stereo free-running calibration preview",
+			"type": "shell",
+			"command": "env",
+			"args": [
+				"PYTHONPATH=src",
+				"${workspaceFolder}/.venv/bin/python",
+				"-m",
+				"stereo_camera.cli",
+				"--config",
+				"config/example.json",
+				"preview",
+				"--port",
+				"8080",
+				"--fps",
+				"10"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		}
+	]
+}

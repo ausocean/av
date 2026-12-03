@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AusOcean · Stereo camera</title>
+<style>
+ :root{color-scheme:dark;font:16px system-ui;background:#0b1720;color:#e8f2f4}
+ body{min-width:1100px;max-width:none;margin:auto;padding:24px}header{display:flex;justify-content:space-between;align-items:center;gap:20px}
+ h1{font-size:26px;margin:5px 0}p{color:#afc6cc;line-height:1.5}small{color:#afc6cc}
+ .eyebrow{color:#70d6c2;letter-spacing:.13em;font-size:12px}nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}
+ button{background:#18333f;border:1px solid #42606c;color:#eef8fa;padding:10px 17px;border-radius:7px;cursor:pointer}
+ button[aria-pressed=true]{background:#98e3d0;color:#09232a;border-color:#98e3d0}
+ main{display:grid;grid-template-columns:1fr 1fr;gap:18px}.card{background:#11252f;border:1px solid #314c59;border-radius:10px;overflow:hidden;min-width:0}
+ .label{padding:13px 16px;display:flex;justify-content:space-between;gap:12px}.state{color:#efc67a;font-size:13px}
+ .viewport{position:relative;overflow:auto;min-height:140px;background:#030a0e;max-height:80vh}
+ img{display:block;width:100%;height:auto}body.native img{width:auto;max-width:none}
+ .cross{position:absolute;inset:0;pointer-events:none;background:linear-gradient(transparent calc(50% - .5px),#ffffff50 50%,transparent calc(50% + .5px)),linear-gradient(90deg,transparent calc(50% - .5px),#ffffff50 50%,transparent calc(50% + .5px))}
+ main.single{grid-template-columns:1fr}.hidden{display:none}.stale img{opacity:.35}
+ footer{margin-top:22px;border-top:1px solid #314c59;padding-top:14px;font-size:14px}
+ .recording{margin:18px 0;padding:16px;border:1px solid #42606c;border-radius:10px;background:#11252f}
+ .record-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+ #record{background:#a33742;border-color:#dc6572}button:disabled{opacity:.45;cursor:default}
+ .downloads{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}a{color:#98e3d0}
+ .session{border-top:1px solid #314c59;padding-top:12px;margin-top:12px}
+ [hidden]{display:none!important}
+ button[role=tab][aria-selected=true]{background:#98e3d0;color:#09232a}
+ .workspace{padding:20px;background:#11252f;border:1px solid #314c59;border-radius:10px}
+ .setup-grid,.workflow-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
+ label{display:flex;flex-direction:column;gap:7px;color:#afc6cc}
+ input,select,textarea{font:inherit;background:#0b1720;color:#e8f2f4;border:1px solid #63808b;border-radius:5px;padding:10px;min-width:0}
+ fieldset{border:1px solid #42606c;border-radius:7px;margin:20px 0;padding:18px}
+ legend{color:#98e3d0;padding:0 8px}h2{margin-top:0}h3{font-size:19px}
+ li{line-height:1.6;margin:8px 0}.badge{color:#efc67a;font-size:13px}
+ .workflow-grid article{border-top:1px solid #42606c;padding-top:12px}
+ :focus-visible{outline:3px solid #98e3d0;outline-offset:3px}
+ @media(max-width:1200px){body{padding:14px}}
+</style>
+<header><div><div class="eyebrow">AUSOCEAN · BENCH TOOLS</div><h1>Stereo focus</h1></div><small>Local camera preview · automatic exposure &amp; white balance</small></header>
+<nav role="tablist" aria-label="Stereo workspace">
+ <button id="preview-tab" role="tab" aria-selected="true" aria-controls="preview-panel" tabindex="0">Preview &amp; recording</button>
+ <button id="workflow-tab" role="tab" aria-selected="false" aria-controls="workflow-panel" tabindex="-1">D5 Calibration &amp; D6 Measurement</button>
+</nav>
+<section id="preview-panel" role="tabpanel" aria-labelledby="preview-tab">
+<p>Place printed text or a checkerboard about 1 m away. Adjust each lens's focus gently until fine edges are sharp.</p>
+<nav aria-label="Camera view">
+ <button data-view="both" aria-pressed="true">Side by side</button>
+ <button data-view="left" aria-pressed="false">Focus left</button>
+ <button data-view="right" aria-pressed="false">Focus right</button>
+ <button id="native" aria-pressed="false">Actual pixels</button>
+ <button id="reconnect">Reconnect views</button>
+</nav>
+<section class="recording" aria-label="Recording">
+ <div class="record-controls"><button id="record" disabled>Record both cameras</button><button id="stop" disabled>Stop recording</button><span id="record-status" role="status">Checking recording state…</span></div>
+ <p>Save both feeds, then download MP4 videos or every original JPEG frame as a ZIP. Each camera records independently.</p>
+ <div class="downloads"><a href="/left.jpg" download="left-current.jpg">Download current left frame</a><a href="/right.jpg" download="right-current.jpg">Download current right frame</a></div>
+ <div id="recordings"></div>
+</section>
+<main id="views">
+ <section class="card" id="left"><div class="label"><strong>Left camera</strong><span class="state" role="status">Starting…</span></div><div class="viewport"><img src="/left.mjpg" alt="Live left camera"><div class="cross"></div></div></section>
+ <section class="card" id="right"><div class="label"><strong>Right camera</strong><span class="state" role="status">Starting…</span></div><div class="viewport"><img src="/right.mjpg" alt="Live right camera"><div class="cross"></div></div></section>
+</main>
+</section>
+<section id="workflow-panel" role="tabpanel" aria-labelledby="workflow-tab" hidden><iframe src="wizard.html" title="D5 and D6 calibration and measurement wizard" style="display:block;width:100%;height:calc(100vh - 190px);min-height:650px;border:0;border-radius:10px"></iframe></section>
+<footer>These independent views support manual focusing. They do not demonstrate hardware synchronisation or provide paired calibration images. Closing the page leaves acquisition running; stop the “Stereo focus preview” task or press Ctrl+C in its terminal to release both cameras.</footer>
+<script>
+const tabs=[...document.querySelectorAll('[role=tab]')];
+function selectTab(tab){
+ for(const item of tabs){const selected=item===tab;item.setAttribute('aria-selected',String(selected));item.tabIndex=selected?0:-1;document.getElementById(item.getAttribute('aria-controls')).hidden=!selected;}
+ document.querySelector('h1').textContent=tab.id==='preview-tab'?'Stereo focus':'Calibration & measurement';
+}
+for(const tab of tabs){
+ tab.onclick=()=>selectTab(tab);
+ tab.onkeydown=event=>{let index=tabs.indexOf(tab);if(event.key==='ArrowRight')index=(index+1)%tabs.length;else if(event.key==='ArrowLeft')index=(index+tabs.length-1)%tabs.length;else if(event.key==='Home')index=0;else if(event.key==='End')index=tabs.length-1;else return;event.preventDefault();selectTab(tabs[index]);tabs[index].focus();};
+}
+const views=document.querySelector('#views');
+for(const button of document.querySelectorAll('[data-view]'))button.onclick=()=>{
+ const selected=button.dataset.view;
+ for(const b of document.querySelectorAll('[data-view]'))b.setAttribute('aria-pressed',String(b===button));
+ views.classList.toggle('single',selected!=='both');
+ for(const side of ['left','right'])document.getElementById(side).classList.toggle('hidden',selected!=='both'&&selected!==side);
+};
+document.querySelector('#native').onclick=function(){const on=document.body.classList.toggle('native');this.setAttribute('aria-pressed',String(on));};
+document.querySelector('#reconnect').onclick=()=>{for(const side of ['left','right'])document.querySelector(`#${side} img`).src=`/${side}.mjpg?t=${Date.now()}`;};
+let recordingBusy=false, bothLive=false;
+async function recordingState(){
+ try{
+  const response=await fetch('/recording',{cache:'no-store'});if(!response.ok)throw Error('Recording state unavailable');
+  const data=await response.json(),current=data.current;
+  const active=current&&current.state==='recording',exporting=current&&current.state==='exporting';
+  document.querySelector('#record').disabled=recordingBusy||!bothLive||active||exporting;
+  document.querySelector('#stop').disabled=recordingBusy||!(active||(current&&current.state==='error'&&!current.stopped_utc));
+  document.querySelector('#record-status').textContent=current?`${current.state==='recording'?'Recording':current.state==='exporting'?'Preparing downloads…':current.state} · Left ${current.frames.left} / Right ${current.frames.right} frames${current.error?' · '+current.error:''}`:'Ready to record';
+  const list=document.querySelector('#recordings');list.replaceChildren();
+  for(const session of data.sessions){
+   const row=document.createElement('div');row.className='session';
+   const title=document.createElement('div');title.textContent=`${session.started_utc} · ${session.frames.left} left / ${session.frames.right} right frames · ${session.state}`;row.append(title);
+   if(session.error){const error=document.createElement('p');error.textContent=session.error;row.append(error);}
+   const links=document.createElement('div');links.className='downloads';
+   if(!['recording','exporting'].includes(session.state)){
+    for(const [name,label] of [...session.videos.map(side=>[`${side}.mp4`,`Download ${side} video (MP4)`]),...(session.frames_zip?[['frames.zip','Download all frames (ZIP)']]:[])]){
+     const link=document.createElement('a');link.href=`/download/${encodeURIComponent(session.id)}/${name}`;link.textContent=label;link.setAttribute('download','');links.append(link);
+    }
+   }
+   row.append(links);list.append(row);
+  }
+ }catch(error){document.querySelector('#record-status').textContent=error.message;document.querySelector('#record').disabled=true;document.querySelector('#stop').disabled=true;}
+}
+async function recordingAction(action){
+ if(recordingBusy)return;recordingBusy=true;
+ document.querySelector('#record').disabled=true;document.querySelector('#stop').disabled=true;
+ try{
+  const response=await fetch(`/record/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  const data=await response.json();if(!response.ok)throw Error(data.error||'Recording request failed');
+ }catch(error){alert(error.message);}finally{recordingBusy=false;await recordingState();}
+}
+document.querySelector('#record').onclick=()=>recordingAction('start');
+document.querySelector('#stop').onclick=()=>recordingAction('stop');
+async function update(){
+ try{
+  const response=await fetch('/status',{cache:'no-store'});if(!response.ok)throw Error('status unavailable');
+  const state=await response.json();
+  bothLive=state.left.live&&state.right.live;
+  for(const side of ['left','right']){
+   const card=document.getElementById(side),s=state[side];
+   card.classList.toggle('stale',!s.live);
+   card.querySelector('.state').textContent=s.error?`${s.error} · reconnecting automatically`: (s.live?`Live · ${s.frames} frames${s.reconnects?` · ${s.reconnects} reconnects`:''}`:(s.frames?'Stale — no recent frames':'Starting camera…'));
+   card.querySelector('.state').style.color=s.live?'#98e3d0':'#efc67a';
+  }
+ }catch(e){bothLive=false;for(const card of document.querySelectorAll('.card')){card.classList.add('stale');card.querySelector('.state').textContent='Preview server disconnected';}}
+ await recordingState();
+}
+update();setInterval(update,1000);
+</script>
+</html>
