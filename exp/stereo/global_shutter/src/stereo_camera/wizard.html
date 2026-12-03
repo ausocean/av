@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AusOcean · Calibration wizard</title>
+<style>
+:root{color-scheme:dark;font:14px system-ui;background:#0b1720;color:#e8f2f4}*{box-sizing:border-box}body{margin:0;min-width:1060px}button,input,select,textarea{font:inherit}button{cursor:pointer;background:#18333f;color:#eef8fa;border:1px solid #42606c;padding:10px 16px;border-radius:6px}button:disabled{opacity:.4;cursor:default}button.primary{background:#98e3d0;color:#09232a;border-color:#98e3d0}button.active{border-color:#98e3d0;color:#98e3d0}a{color:#98e3d0}h1{font-size:23px;margin:4px 0}h2{font-size:20px;margin:0 0 12px}h3{font-size:15px;margin:10px 0}p{line-height:1.6;color:#afc6cc}small{color:#afc6cc}.eyebrow{font-size:11px;letter-spacing:.15em;color:#70d6c2}.shell{padding:18px 22px}header{display:flex;align-items:center;justify-content:space-between;gap:20px}.tag{display:inline-block;padding:6px 10px;border:1px solid #52616b;border-radius:20px;color:#efc67a;font-size:12px}.steps{display:flex;gap:8px;margin:16px 0}.steps button{flex:1;text-align:left}.steps span{display:inline-grid;place-items:center;border:1px solid #63808b;border-radius:50%;height:23px;width:23px;margin-right:7px}.steps button[aria-current=step]{background:#244851;border-color:#98e3d0}main{display:grid;grid-template-columns:minmax(650px,1fr) 300px;gap:20px}.panel,aside{border:1px solid #314c59;background:#11252f;border-radius:10px;padding:20px;min-width:0}aside{align-self:start;position:sticky;top:14px}section[hidden]{display:none}fieldset{min-width:0;border:1px solid #42606c;border-radius:7px;padding:14px;margin:16px 0}legend{color:#98e3d0;padding:0 6px}.fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}label{display:flex;flex-direction:column;gap:6px;color:#afc6cc;font-size:13px}input,select,textarea{min-width:0;width:100%;background:#0b1720;color:#e8f2f4;border:1px solid #63808b;padding:9px;border-radius:5px}label.check{display:flex;flex-direction:row;align-items:center;margin:12px 0;line-height:1.5}input[type=checkbox]{width:auto}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0}.notice{border-left:3px solid #efc67a;padding:8px 12px;background:#182b32;color:#e4d4b1;line-height:1.6}.error{color:#ffafaf}#message{min-height:26px;line-height:1.5;margin:8px 0;white-space:pre-wrap}.views{display:grid;grid-template-columns:1fr 1fr;gap:12px}.view{background:#030a0e;border:1px solid #314c59;border-radius:7px;overflow:hidden;min-width:0}.view .caption{padding:8px 12px;color:#afc6cc;display:flex;justify-content:space-between}.view img,.view canvas{display:block;width:100%;height:auto;aspect-ratio:1456/1088;object-fit:contain}.view canvas{cursor:crosshair;touch-action:none}.disparity{grid-column:1/-1}.disparity img{aspect-ratio:auto;max-height:260px;object-fit:contain}.bar-row{margin:15px 0}.bar-head{display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px}progress{width:100%;height:10px;accent-color:#98e3d0}.metric{font-size:24px;color:#98e3d0;line-height:1.8}.muted{color:#afc6cc}.count{display:flex;justify-content:space-between;border-bottom:1px solid #314c59;padding:12px 0}.result-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.result{background:#0b1720;padding:14px;border-radius:7px}.files{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0;font-size:12px}.history{max-height:200px;overflow:auto;font-size:12px}table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:10px 8px;border-bottom:1px solid #42606c}summary{cursor:pointer;color:#98e3d0}#fit-image{width:100%;margin-top:12px}button:focus-visible,a:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid #98e3d0;outline-offset:2px}#connection{margin-top:7px;font-size:12px;color:#afc6cc}.big{font-size:16px}.spaced{margin-top:20px}#roi-output{min-height:80px}#trial-summary{margin-top:14px}.live-heading{display:flex;justify-content:space-between;gap:10px;align-items:center}.statusline{white-space:pre-line;font-size:12px;color:#efc67a}
+</style></head>
+<body><div class="shell">
+<header><div><div class="eyebrow">AUSOCEAN · STEREO LAB</div><h1>Calibrate. Inspect. Measure.</h1></div><div><span class="tag">D3 event association · BLOCKED</span><div id="connection">Connecting to local preview server…</div></div></header>
+<nav class="steps" aria-label="Test steps">
+<button data-step="0" aria-current="step"><span>1</span>Rig setup</button><button data-step="1"><span>2</span>Capture board</button><button data-step="2"><span>3</span>Fit &amp; validate</button><button data-step="3"><span>4</span>Rectified &amp; ROI</button><button data-step="4"><span>5</span>D6 · Three trials</button>
+</nav>
+<div id="message" role="status" aria-live="polite"></div>
+<main><div class="panel">
+<section data-page="0"><h2>1 · Confirm the rig and test conditions</h2><p>Each session locks its settings and saves raw capture attempts. Defaults below are your reported dimensions; edit them before starting. Use a new session after changing optics, resolution, medium or rig geometry.</p>
+<form id="setup"><fieldset><legend>Rig and housing</legend><div class="fields">
+<label>Nominal camera spacing · mm<input name="baseline_mm" type="number" value="100" min="1" max="2000" step="any" required></label>
+<label>Medium<select name="medium"><option value="air">Air · above-water acceptance</option><option value="freshwater">Fresh water · exploratory wet fit</option><option value="saltwater">Salt water · exploratory wet fit</option></select></label>
+<label>Port layout<select name="port_layout"><option value="none">No port</option><option value="shared" selected>One shared flat window</option><option value="separate">Separate flat ports</option></select></label>
+<label>Port material<input name="port_material" value="clear acrylic" maxlength="120" required></label>
+<label>Port thickness · mm<input name="port_thickness_mm" type="number" value="5" min="0.1" max="100" step="any" required></label>
+<label>Left lens-to-window gap · mm<input name="left_port_distance_mm" type="number" value="5" min="0.01" max="1000" step="any" required></label>
+<label>Right lens-to-window gap · mm<input name="right_port_distance_mm" type="number" value="5" min="0.01" max="1000" step="any" required></label>
+</div></fieldset>
+<fieldset><legend>Checkerboard</legend><div class="fields">
+<label>Inner corners across<input name="board_columns" type="number" value="13" min="3" max="40" required></label>
+<label>Inner corners down<input name="board_rows" type="number" value="9" min="3" max="40" required></label>
+<label>Measured square side · mm<input name="square_mm" type="number" value="40" min="0.1" max="1000" step="any" required></label>
+<label>Training capture goal<input name="training_goal" type="number" value="20" min="8" max="80" required></label>
+</div><label class="check"><input name="reverse_right" type="checkbox">Reverse right corner ordering (only if yellow ORIGIN markers identify opposite physical corners)</label><small id="board-dimensions">13 × 9 corners = 117 points; 480 × 320 mm inner-corner span. Include the full board with a clear border in both views.</small></fieldset>
+<fieldset><legend>D6 target and processing</legend><div class="fields">
+<label>Known target dimension · mm<input name="known_dimension_mm" type="number" value="300" min="0.1" max="100000" step="any" required></label>
+<label>Agreed test distance · mm<input name="test_distance_mm" type="number" value="2000" min="1" max="100000" step="any" required></label>
+<label>Live processing width · px<input name="processing_width" type="number" value="960" min="320" max="1456" required></label>
+<label>Disparity search range · px<input name="num_disparities" type="number" value="128" min="16" max="256" step="16" required></label>
+<label>SGBM block size · odd px<input name="block_size" type="number" value="5" min="3" max="15" step="2" required></label>
+</div></fieldset><label>Setup / target / distance-reference notes<textarea name="notes" rows="2" maxlength="4000" placeholder="Known-size target, independent measurement method, distance reference, locked focus and housing conditions"></textarea></label>
+<p class="notice">The fitted stereo pose supplies geometry; nominal spacing is a cross-check, not a forced result. Port dimensions are recorded metadata. A wet OpenCV fit approximates refraction; it does not implement explicit acrylic/water ray tracing. Underwater results remain exploratory.</p>
+<div class="actions"><button class="primary" type="submit" id="new-session">Create session &amp; start capture →</button><button type="button" id="save-draft">Save setup draft</button></div></form>
+<div class="actions"><label>Resume a saved session<select id="sessions"><option value="">Choose session…</option></select></label><button id="load-session">Resume</button></div>
+</section>
+<section data-page="1" hidden><h2>2 · Capture varied checkerboard poses</h2><p>Move the board between shots: left/right, high/low, near/far, tilted and rolled. <span id="capture-motion-guidance">Hold it still before capture.</span> At fitting, a random 10% of retained pairs (minimum three) are reserved for validation before calibration starts. Yellow ORIGIN labels must mark the same physical corner.</p>
+<div class="views"><div class="view"><div class="caption">Left · corner detection</div><img id="board-left" alt="Left checkerboard detection"></div><div class="view"><div class="caption">Right · corner detection</div><img id="board-right" alt="Right checkerboard detection"></div></div>
+<div class="actions"><button id="inspect">Check board corners</button><label class="check"><input id="auto-inspect" type="checkbox">Refresh detections</label><label class="check"><input id="auto-save" type="checkbox" checked>Save every detected pair</label><span id="detection" class="muted">Place the full board in both views</span></div>
+<div class="fields"><input id="capture-role" type="hidden" value="training"><p>Random validation split · 10%, minimum 3 pairs</p><label>Tape-measured board distance · mm (optional)<input id="capture-distance" type="number" min="1" max="100000" step="any" placeholder="Blank = unknown"></label></div>
+<label class="check" id="stationary-confirmation"><input id="stationary" type="checkbox">Board and rig are stationary.</label>
+<div class="actions"><button class="primary" id="capture">Capture this pose</button><button data-go="2">Next: fit &amp; validate →</button></div>
+<p><small>While capture is open, automatic saving checks roughly every two seconds and saves the exact pair with detected corners. Turn off “Save every detected pair” to pause saving. A random validation split is frozen before fitting. Repeated frames are skipped; the session limit is 150 captures. Bars describe saved training samples in the less-covered camera. Size is an apparent-distance proxy; tilt is projective skew, not measured degrees. Tape distances are optional operator evidence. Coverage is guidance, not an acceptance test or automatic rejection rule.</small></p>
+<details id="gallery-panel"><summary>Review and delete captured pairs</summary><p>Delete removes selected pairs from calibration; raw images remain available and can be restored. Review before fitting. Opening this gallery pauses automatic saving.</p><div class="actions"><button id="select-all">Select all retained</button><button id="select-last">Select last 50 retained</button><button id="delete-selected">Delete selected from calibration</button><button id="restore-selected">Restore selected</button><span id="gallery-count"></span></div><div id="capture-gallery" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:650px;overflow:auto"></div></details>
+<details><summary>Capture attempts (including failures)</summary><div id="capture-history" class="history"></div></details></section>
+<section data-page="2" hidden><h2>3 · Freeze the split, calibrate and validate</h2><p>A random 10% of retained pairs (rounded up, minimum three) is reserved before fitting. The remaining training set estimates intrinsics and stereo pose. Reserved images are used only to test rectification. Calibration parameters and maps are saved and reloaded before the held-out test. Raw files and failed attempts are retained.</p>
+<div class="actions"><button class="primary" id="fit">Generate calibration</button><button id="reprocess">Reprocess saved captures</button><button id="export">Download complete session ZIP</button></div>
+<progress id="fit-progress" max="100" value="0" aria-label="Calibration job progress"></progress><p id="fit-stage">Waiting for captures</p>
+<div id="calibration-result"></div><img id="fit-image" alt="Saved rectification with horizontal epipolar guide lines" hidden><div id="files" class="files"></div>
+<div class="actions"><button data-go="3">Next: inspect rectification &amp; disparity →</button></div>
+<p class="notice">D5 geometry requires ≥3 held-out pairs and ≥80% of their corresponding corners within 5 px vertically. An OpenCV fit or green coverage bars alone is not a pass. D3 event association remains separately unverified.</p></section>
+<section data-page="3" hidden><div class="live-heading"><h2>4 · Rectified live view, disparity &amp; ROI</h2><span class="tag">Experimental tracking</span></div><p>Draw a rectangle on the left view to track textured features. Width and height describe that rectangle at its median stereo depth, assuming a roughly front-facing surface. They are not segmented object dimensions. Invalid or inconsistent depth withholds the size.</p>
+<div class="actions"><button class="primary" id="start-live">Start rectified live view</button><button id="pause-live">Pause</button><button id="draw-roi">Draw tracking ROI</button><button id="save-view">Save rectified pair &amp; disparity</button><button id="stop-tracking">Stop tracking</button></div>
+<div class="views"><div class="view"><div class="caption">Rectified left · draw ROI<span id="live-rate"></span></div><canvas id="roi-canvas" width="960" height="718" tabindex="0" aria-label="Draw tracking rectangle on rectified left camera"></canvas></div><div class="view"><div class="caption">Rectified right</div><img id="rect-right" alt="Rectified right live image"></div><div class="view disparity"><div class="caption">StereoSGBM disparity · black = invalid / occluded · colour = disparity, not confidence</div><img id="disparity-image" alt="Live colour disparity map"></div></div>
+<p id="roi-output" role="status">No ROI selected.</p><p class="notice">Moving-object measurements are experimental while D3 event association remains BLOCKED. The viewer uses independent latest received frames. Loss of texture, occlusion, mixed depths or stale frames stops tracking or withholds size.</p></section>
+<section data-page="4" hidden><h2>5 · D6 above-water known-size test</h2><p id="test-instruction">Use the stationary 300 mm target at the agreed 2,000 mm distance. Freeze a fresh pair for each trial. Click endpoint A then B in the left view, then A then B in the right view. Manual correspondence is the scoped acceptance method.</p>
+<div class="actions"><button class="primary" id="freeze-trial">Capture a fresh trial pair</button><button id="clear-points">Clear endpoints</button></div>
+<div class="views"><div class="view"><div class="caption">Left · A, then B</div><canvas id="trial-left" width="960" height="718" tabindex="0" aria-label="Choose endpoints A and B in left image"></canvas></div><div class="view"><div class="caption">Right · corresponding A, then B</div><canvas id="trial-right" width="960" height="718" tabindex="0" aria-label="Choose endpoints A and B in right image"></canvas></div></div>
+<label class="check"><input id="trial-stationary" type="checkbox">Target is stationary above water, its dimension independently measured, and the agreed distance verified physically.</label><div class="actions"><button class="primary" id="measure">Save measured trial</button><span id="point-count">Select 4 endpoints</span></div>
+<div id="trial-summary"></div><table><thead><tr><th>Attempt</th><th>Length</th><th>Known</th><th>Error</th><th>Status</th></tr></thead><tbody id="trials"></tbody></table>
+<p>Acceptance uses the first three separately captured attempts: at least two must be within ±20%. Failed reconstruction is retained as FAIL. Reusing a capture is refused. Additional attempts are retained as exploratory; they do not replace failed acceptance trials.</p><div class="actions"><button id="export-trials">Download full evidence ZIP</button></div></section>
+</div>
+<aside><div class="eyebrow">SESSION CONTROL</div><h3 id="session-name">No session loaded</h3><div id="settings-summary" class="muted">100 mm baseline · 13 × 9 corners<br>40 mm squares · 300 mm target at 2 m</div>
+<div class="count"><span>Training</span><strong id="training-count">0 / 20</strong></div><div class="count"><span>Independent held-out</span><strong id="heldout-count">0 / ≥3</strong></div><div id="coverage-bars"></div><p id="tape-summary" class="muted"></p>
+<p id="capture-hint">Start with rig setup.</p><hr><h3>Acceptance evidence</h3><p class="statusline" id="acceptance">D5 · NOT TESTED<br>D6 · NOT TESTED<br>Pool · NOT TESTED</p><p><small>D5: ≥80% corners within 5 px.<br>D6: ≥2/3 trials within ±20%.<br>Pool: document one attempted session.</small></p><details class="spaced"><summary>Flat-port research</summary><p><a href="https://mdskiel.github.io/calibmar_documentation/should_i_calibrate_my_housing.html" target="_blank" rel="noopener">Refraction and distance-dependent errors</a></p><p><a href="https://docs.opencv.org/4.x/d2/d85/classcv_1_1StereoSGBM.html" target="_blank" rel="noopener">StereoSGBM matching</a></p><p>Keep separate air and water sessions. Port dimensions are metadata for this approximation, not a ray-tracing correction.</p></details></aside></main>
+</div>
+<script>
+'use strict';
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+let step=0, statusData=null, busy=false, inspectionBusy=false, live=false, livePending=null, currentFrame=null, trialFrame=null;
+let points={left:[],right:[]},viewImages={},drag=null,currentROI=null;
+const setup=$('#setup'),message=$('#message');
+function notice(text,error=false){message.textContent=text;message.classList.toggle('error',error);}
+async function request(path,data){const response=await fetch('/wizard/'+path,data===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!response.headers.get('content-type')?.includes('application/json'))throw Error('Wizard API unavailable. Open the HTTP preview server, not a local HTML file.');const value=await response.json();if(!response.ok)throw Error(value.error||'Wizard request failed');return value;}
+async function action(name,data={}){if(busy)throw Error('Wait for the current action');busy=true;try{return await request(name,data);}finally{busy=false;}}
+function go(index){live=false;$('#auto-inspect').checked=index===1&&$('#auto-save').checked;step=index;for(const el of $$('[data-page]'))el.hidden=Number(el.dataset.page)!==index;for(const el of $$('[data-step]')){if(Number(el.dataset.step)===index)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');}notice('');}
+for(const b of $$('[data-step]'))b.onclick=()=>go(Number(b.dataset.step));for(const b of $$('[data-go]'))b.onclick=()=>go(Number(b.dataset.go));
+const portFields=['port_material','port_thickness_mm','left_port_distance_mm','right_port_distance_mm'];
+function syncPortFields(){const none=setup.elements.port_layout.value==='none';for(const name of portFields){const field=setup.elements[name];field.disabled=none;field.required=!none;if(!none&&!field.value)field.value=name==='port_material'?'clear acrylic':'5';}}
+function settings(){const result={};for(const field of setup.elements){if(field.name)result[field.name]=field.disabled?null:field.type==='checkbox'?field.checked:field.type==='number'?Number(field.value):field.value;}return result;}
+function boardSummary(){const c=Number(setup.elements.board_columns.value),r=Number(setup.elements.board_rows.value),s=Number(setup.elements.square_mm.value);$('#board-dimensions').textContent=`${c} × ${r} corners = ${c*r} points; ${(c-1)*s} × ${(r-1)*s} mm inner-corner span. Include the full board with a clear border in both views.`;}
+setup.oninput=()=>{boardSummary();syncPortFields();};
+function fillSettings(values){for(const field of setup.elements){if(!field.name||!Object.hasOwn(values,field.name))continue;if(field.type==='checkbox')field.checked=values[field.name];else field.value=values[field.name]??'';}syncPortFields();}
+try{const saved=JSON.parse(localStorage.getItem('ausocean.wizard.setup.v2'));if(saved)fillSettings(saved);}catch{}
+boardSummary();syncPortFields();
+$('#save-draft').onclick=()=>{if(!setup.reportValidity())return;try{localStorage.setItem('ausocean.wizard.setup.v2',JSON.stringify(settings()));notice('Setup draft saved in this browser. Session settings only change when you create a new session.');}catch{notice('Browser storage unavailable.',true);}};
+setup.onsubmit=async e=>{e.preventDefault();try{await action('new',{settings:settings()});await refresh();go(1);notice('Session created. Check both ORIGIN markers before capturing poses.');}catch(e){notice(e.message,true);}};
+$('#load-session').onclick=async()=>{try{await action('load',{id:$('#sessions').value});await refresh();fillSettings(statusData.session.settings);go(statusData.calibration_loaded?2:1);}catch(e){notice(e.message,true);}};
+function renderStatus(data){
+ statusData=data;const s=data.session,c=s?.coverage;
+ const external=data.acquisition?.external_trigger===true;
+ $('#stationary-confirmation').style.display=external?'none':'';
+ $('#capture-motion-guidance').textContent=external?'External trigger enabled; stationary confirmation is not required. Capture selects the latest frame from each feed; matching trigger events are not yet verified.':'Hold the board and rig still before capture.';
+ $('#connection').textContent=data.dependencies.available?`OpenCV ${data.dependencies.opencv} · laptop processing`:'Vision dependencies unavailable';
+ $('#new-session').disabled=!data.dependencies.available;
+ if(!data.dependencies.available)notice(data.dependencies.error,true);
+ const choices=$('#sessions'),selected=choices.value;choices.replaceChildren(new Option('Choose session…',''));for(const item of data.sessions)choices.add(new Option(`${item.id} · ${item.medium}`,item.id));choices.value=selected;
+ $('#session-name').textContent=s?s.id:'No session loaded';
+ $('#training-count').textContent=`${c?.training||0} / ${s?.settings.training_goal||20}`;$('#heldout-count').textContent=s?.split_frozen?`${c?.heldout||0} reserved`:`${Math.max(3,Math.ceil((s?.pairs.length||0)*.1))} random at fit`;
+ const bars=$('#coverage-bars');bars.replaceChildren();for(const bar of c?.bars||[]){const row=document.createElement('div');row.className='bar-row';const head=document.createElement('div');head.className='bar-head';const label=document.createElement('span');label.textContent=bar.label;const value=document.createElement('span');value.textContent=bar.percent+'%';head.append(label,value);const progress=document.createElement('progress');progress.max=100;progress.value=bar.percent;progress.setAttribute('aria-label',bar.label+' coverage');row.append(head,progress);bars.append(row);}
+ $('#fit-progress').value=data.job.percent;$('#fit-stage').textContent=data.job.stage;
+ const frozen=s?.split_frozen||s?.fit_directory;$('#capture').disabled=!s||!!frozen||data.job.state==='running';
+ $('#reprocess').disabled=!data.calibration_loaded||data.job.state==='running';
+ $('#fit').disabled=!s||data.calibration_loaded||data.job.state==='running'||!c||s.pairs.length-Math.max(3,Math.ceil(s.pairs.length*.1))<s.settings.training_goal;
+ for(const id of ['start-live','freeze-trial'])$('#'+id).disabled=!data.calibration_loaded||data.job.state==='running';
+ for(const id of ['export','export-trials'])$('#'+id).disabled=!s||data.job.state==='running';
+ $('#capture-hint').textContent=!s?'Start with rig setup.':s.pairs.length-Math.max(3,Math.ceil(s.pairs.length*.1))<s.settings.training_goal?'Capture varied poses; validation pairs will be selected automatically.':c.bars.filter(b=>b.label!=='Tape distance ranges').some(b=>b.percent<70)?'Inspect weak coverage bars; add varied poses if useful.':'Training goal reached. Fit when ready.';
+ const tape=c?.tape_distance_mm;$('#tape-summary').textContent=tape?.minimum!==null&&tape?.minimum!==undefined?`Tape distances: ${tape.minimum}–${tape.maximum} mm. Near <${tape.near_below} / far >${tape.far_above} mm.`:'Tape distances not entered. Size coverage is a distance proxy.';
+ if(!s)return;
+ renderGallery(s,!!frozen);
+ const k=s.settings;$('#settings-summary').textContent=`${k.baseline_mm} mm nominal · ${k.board_columns} × ${k.board_rows} corners · ${k.square_mm} mm squares · ${k.medium} · ${k.port_layout==='none'?'No port':k.port_material+' '+k.port_thickness_mm+' mm'}`;
+ $('#test-instruction').textContent=`Use the stationary ${k.known_dimension_mm} mm target at the agreed ${k.test_distance_mm} mm distance. Freeze a fresh pair for every trial. Click A then B in left, then the same A then B in right.`;
+ $('#acceptance').textContent=`D5 held-out geometry · ${s.calibration?.validation.status||'NOT TESTED'}\nD6 three trials · ${s.d6?.status||'NOT TESTED'}\nD3 association · BLOCKED\nPool · NOT TESTED`;
+ const history=$('#capture-history');history.replaceChildren();for(const a of [...s.attempts].reverse()){const row=document.createElement('p');row.textContent=`${a.id} · ${a.role} · ${a.status}${a.distance_mm?' · tape distance '+a.distance_mm+' mm':''}${a.error?' · '+a.error:''}`;history.append(row);}
+ const output=$('#calibration-result');output.replaceChildren();if(s.calibration){const v=s.calibration.validation,m=s.calibration.metrics;const p=document.createElement('p');p.className='big';p.textContent=`${v.status} · ${v.percent_le_5_px.toFixed(1)}% of ${v.corners} corners ≤5 px across ${v.pairs} held-out pairs. Mean ${v.mean_px.toFixed(2)} / median ${v.median_px.toFixed(2)} / max ${v.max_px.toFixed(2)} px.`;const q=document.createElement('p');q.textContent=`Fitted baseline ${m.fitted_baseline_mm.toFixed(2)} mm; nominal ${m.nominal_baseline_mm} mm. Stereo RMS ${m.stereo_rms_px.toFixed(3)} px. Parameters and maps saved and reloaded.`;output.append(p,q);}
+ const files=$('#files');files.replaceChildren();for(const file of s.files.filter(f=>f.endsWith('.json')||f.endsWith('.npz')||f.endsWith('guides.jpg')).slice(-18)){const link=document.createElement('a');link.href=fileURL(file);link.textContent=file.split('/').pop();link.target='_blank';link.rel='noopener';files.append(link);}
+ const guide=s.files.find(f=>f.endsWith('guides.jpg'));$('#fit-image').hidden=!guide;if(guide&&$('#fit-image').dataset.file!==guide){$('#fit-image').src=fileURL(guide);$('#fit-image').dataset.file=guide;}
+ const trials=$('#trials');trials.replaceChildren();for(const [i,t] of s.trials.entries()){const row=document.createElement('tr');for(const text of [String(i+1)+(i>=3?' · extra':''),t.length_mm===undefined?'Invalid':t.length_mm.toFixed(1)+' mm',t.known_mm+' mm',t.percent_error===undefined?t.error:t.percent_error.toFixed(1)+'%',t.status]){const cell=document.createElement('td');cell.textContent=text;row.append(cell);}trials.append(row);}
+ $('#trial-summary').textContent=s.d6?`First-three acceptance run: ${s.d6.status}. ${s.trials.length} total attempts retained. D3 remains BLOCKED.`:'No trials yet.';
+}
+let galleryKey='';
+function renderGallery(s,frozen){
+ const removed=new Set((s.excluded_pairs||[]).map(p=>p.id));
+ const entries=[...s.pairs,...(s.excluded_pairs||[])].sort((a,b)=>b.id.localeCompare(a.id));
+ const key=s.id+':'+entries.map(p=>p.id+(removed.has(p.id)?'x':p.role)).join(',')+':'+frozen;
+ if(key===galleryKey)return;galleryKey=key;
+ const gallery=$('#capture-gallery');gallery.replaceChildren();
+ $('#gallery-count').textContent=`${s.pairs.length} retained · ${removed.size} deleted`;
+ for(const pair of entries){
+  const card=document.createElement('div');card.style.cssText='background:#0b1720;padding:10px;border:1px solid #42606c;border-radius:6px';
+  const label=document.createElement('label');label.className='check';
+  const check=document.createElement('input');check.type='checkbox';check.value=pair.id;check.dataset.removed=String(removed.has(pair.id));check.disabled=frozen;
+  label.append(check,document.createTextNode(`${pair.id} · ${removed.has(pair.id)?'Deleted':s.split_frozen?pair.role:'Awaiting random split'}`));card.append(label);
+  const views=document.createElement('div');views.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:4px';
+  for(const side of ['left','right']){const a=document.createElement('a');a.href=fileURL(`captures/${pair.id}/${side}.jpg`);a.target='_blank';a.rel='noopener';const img=document.createElement('img');img.src=a.href;img.alt=`Capture ${pair.id} ${side}`;img.loading='lazy';img.style.width='100%';a.append(img);views.append(a);}card.append(views);gallery.append(card);
+ }
+ for(const id of ['delete-selected','restore-selected','select-all','select-last'])$('#'+id).disabled=frozen;
+}
+$('#gallery-panel').ontoggle=()=>{if($('#gallery-panel').open){$('#auto-save').checked=false;$('#auto-inspect').checked=false;}};
+function selectGallery(last){const checks=Array.from($('#capture-gallery').querySelectorAll('input'));let n=0;for(const c of checks){c.checked=c.dataset.removed==='false'&&(!last||n<50);if(c.checked)n++;}}
+$('#select-all').onclick=()=>selectGallery(false);$('#select-last').onclick=()=>selectGallery(true);
+async function editGallery(restore){
+ $('#auto-save').checked=false;$('#auto-inspect').checked=false;
+ const ids=Array.from($('#capture-gallery').querySelectorAll('input:checked')).filter(c=>c.dataset.removed===String(restore)).map(c=>c.value);
+ try{const result=await action('edit-captures',{ids,restore});notice(`${result.changed} pairs ${restore?'restored':'deleted from calibration'}. Raw files preserved.`);await refresh();}catch(e){notice(e.message,true);}
+}
+$('#delete-selected').onclick=()=>editGallery(false);$('#restore-selected').onclick=()=>editGallery(true);
+function fileURL(file){return `/wizard/file/${encodeURIComponent(statusData.session.id)}/${file.split('/').map(encodeURIComponent).join('/')}`;}
+async function refresh(){try{renderStatus(await request('status'));}catch(e){$('#connection').textContent='Preview server unavailable';notice('Open this wizard through the running preview server. '+e.message,true);}}
+async function inspect(){
+ if(inspectionBusy||busy||step!==1)return;
+ inspectionBusy=true;
+ try{
+  const distance=$('#capture-distance').value;
+  const save=$('#auto-save').checked;
+  const data=await request('inspect',save?{auto_save:true,role:$('#capture-role').value,stationary:$('#stationary').checked,distance_mm:distance===''?null:Number(distance)}:undefined);
+  for(const side of ['left','right'])$('#board-'+side).src=data.images[side];
+  $('#detection').textContent=data.detected_both?'Configured pattern detected in both views. Check ORIGIN correspondence.':'Full board not detected in both views.';
+  if(data.auto_save){
+   const saved=data.auto_save;
+   if(saved.state==='saved'){notice(`Automatically saved pose ${saved.pair_id} for calibration. Move the board to vary coverage.`);await refresh();}
+   else if(saved.state==='stopped'){$('#auto-save').checked=false;$('#auto-inspect').checked=false;notice('Automatic saving stopped: '+saved.reason,true);}
+   else $('#detection').textContent=saved.reason;
+  }
+ }catch(e){$('#detection').textContent=e.message;}
+ finally{inspectionBusy=false;}
+}
+$('#auto-save').onchange=()=>{if($('#auto-save').checked){$('#auto-inspect').checked=true;inspect();}};
+$('#inspect').onclick=inspect;
+$('#capture').onclick=async()=>{try{const distance=$('#capture-distance').value;await action('capture',{role:$('#capture-role').value,stationary:$('#stationary').checked,distance_mm:distance===''?null:Number(distance)});notice('Pose saved. Move to a new position/orientation for the next independent capture.');}catch(e){notice(e.message,true);}finally{$('#stationary').checked=false;await refresh();}};
+$('#reprocess').onclick=async()=>{live=false;$('#auto-save').checked=false;$('#auto-inspect').checked=false;try{await action('reprocess',{});notice('Reprocessing existing captures. Original fit and trial records are archived; the held-out split is unchanged.');await refresh();}catch(e){notice(e.message,true);}};
+$('#fit').onclick=async()=>{try{await action('fit');notice('Calibration started. Split is now frozen; the progress bar reports completed processing stages.');await refresh();}catch(e){notice(e.message,true);}};
+async function exportEvidence(){try{const result=await action('export');const link=document.createElement('a');link.href=result.url;link.download='';link.click();notice('Evidence ZIP download requested.');}catch(e){notice(e.message,true);}}
+$('#export').onclick=exportEvidence;$('#export-trials').onclick=exportEvidence;
+async function loadImage(src){const image=new Image();image.src=src;await image.decode();return image;}
+function draw(canvas,image,selected=[],roi=null){canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;canvas.style.aspectRatio=String(canvas.width/canvas.height);const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);ctx.strokeStyle='#98ffe0';ctx.fillStyle='#98ffe0';ctx.lineWidth=3;ctx.font='22px system-ui';if(roi)ctx.strokeRect(...roi);for(const [i,p] of selected.entries()){ctx.beginPath();ctx.arc(p[0],p[1],6,0,Math.PI*2);ctx.stroke();ctx.fillText(i===0?'A':'B',p[0]+9,p[1]-9);}if(selected.length===2){ctx.beginPath();ctx.moveTo(...selected[0]);ctx.lineTo(...selected[1]);ctx.stroke();}}
+function showTracking(result){currentROI=result.roi||null;const out=$('#roi-output');if(result.size){const s=result.size;out.textContent=`${result.state} · projected width ${s.width_mm.toFixed(1)} mm × height ${s.height_mm.toFixed(1)} mm · median depth ${(s.depth_mm/1000).toFixed(2)} m · ${(s.valid_fraction*100).toFixed(0)}% consistent disparity. ${s.label}`;}else out.textContent=result.error||`Tracking ${result.state}. Draw a rectangle on the left view.`;}
+async function nextFrame(){const start=performance.now();const frame=await request('live',{});const left=await loadImage(frame.images.left);currentFrame=frame;viewImages.left=left;$('#rect-right').src=frame.images.right;$('#disparity-image').src=frame.images.disparity;showTracking(frame.tracking);draw($('#roi-canvas'),left,[],currentROI);$('#live-rate').textContent=`${((performance.now()-start)/1000).toFixed(2)} s / update`;return frame;}
+async function liveLoop(){if(livePending)return;while(live&&step===3){try{livePending=nextFrame();await livePending;}catch(e){live=false;currentROI=null;$('#roi-output').textContent='Size unavailable: '+e.message;notice(e.message,true);}finally{livePending=null;}if(live)await new Promise(r=>setTimeout(r,150));}}
+$('#start-live').onclick=()=>{live=true;notice('Live rectification running. Choose Draw tracking ROI, then drag a rectangle; live tracking resumes after selection.');liveLoop();};
+$('#draw-roi').onclick=async()=>{live=false;try{if(livePending)await livePending;await nextFrame();notice('View frozen. Draw a rectangle within 15 seconds; tracking resumes after selection.');}catch(e){notice(e.message,true);}};
+$('#pause-live').onclick=()=>{live=false;notice('Live updates paused. A saved/frozen view is not a current live measurement.');};
+$('#stop-tracking').onclick=async()=>{try{await action('stop-tracking');showTracking({state:'off'});if(viewImages.left)draw($('#roi-canvas'),viewImages.left);}catch(e){notice(e.message,true);}};
+$('#save-view').onclick=async()=>{live=false;try{if(livePending)await livePending;if(!currentFrame)throw Error('Start live rectification first');const saved=await action('save-view',{frame_id:currentFrame.frame_id});notice('Saved raw pair, rectified views and disparity: '+saved.directory);await refresh();}catch(e){notice(e.message,true);}};
+function position(canvas,e){const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(canvas.width-1,(e.clientX-r.left)*canvas.width/r.width)),Math.max(0,Math.min(canvas.height-1,(e.clientY-r.top)*canvas.height/r.height))];}
+const roiCanvas=$('#roi-canvas');
+roiCanvas.onpointerdown=e=>{if(!currentFrame||livePending){notice('Choose Draw tracking ROI to freeze a view for selection.',true);return;}drag={start:position(roiCanvas,e),resume:live};live=false;roiCanvas.setPointerCapture(e.pointerId);};
+roiCanvas.onpointermove=e=>{if(!drag)return;const p=position(roiCanvas,e),a=drag.start;const roi=[Math.min(a[0],p[0]),Math.min(a[1],p[1]),Math.abs(a[0]-p[0]),Math.abs(a[1]-p[1])];draw(roiCanvas,viewImages.left,[],roi);};
+roiCanvas.onpointerup=async e=>{if(!drag)return;const p=position(roiCanvas,e),a=drag.start;drag=null;const roi=[Math.min(a[0],p[0]),Math.min(a[1],p[1]),Math.abs(a[0]-p[0]),Math.abs(a[1]-p[1])].map(Math.round);try{const result=await action('roi',{frame_id:currentFrame.frame_id,roi});showTracking(result);draw(roiCanvas,viewImages.left,[],roi);if(step===3){live=true;liveLoop();}}catch(e){notice(e.message,true);}};
+roiCanvas.onpointercancel=()=>{drag=null;};
+$('#freeze-trial').onclick=async()=>{live=false;try{if(livePending)await livePending;await request('stop-tracking',{});const frame=await action('live');trialFrame=frame;points={left:[],right:[]};for(const side of ['left','right']){viewImages['trial-'+side]=await loadImage(frame.images[side]);draw($('#trial-'+side),viewImages['trial-'+side]);}$('#point-count').textContent='Click A then B in each image';$('#trial-stationary').checked=false;notice('Pair frozen. Select the identical physical endpoints in each view.');}catch(e){notice(e.message,true);}};
+for(const side of ['left','right'])$('#trial-'+side).onclick=e=>{if(!trialFrame)return;if(points[side].length>=2)points[side]=[];points[side].push(position($('#trial-'+side),e));draw($('#trial-'+side),viewImages['trial-'+side],points[side]);$('#point-count').textContent=`Left ${points.left.length}/2 · Right ${points.right.length}/2`;};
+$('#clear-points').onclick=()=>{points={left:[],right:[]};for(const side of ['left','right'])if(viewImages['trial-'+side])draw($('#trial-'+side),viewImages['trial-'+side]);$('#point-count').textContent='Select 4 endpoints';};
+$('#measure').onclick=async()=>{try{if(!trialFrame)throw Error('Capture a fresh trial pair first');const result=await action('measure',{frame_id:trialFrame.frame_id,left:points.left,right:points.right,stationary_at_distance:$('#trial-stationary').checked});notice(`Trial saved: ${result.status}${result.length_mm!==undefined?' · '+result.length_mm.toFixed(1)+' mm · error '+result.percent_error.toFixed(1)+'%':' · '+result.error}`);await refresh();}catch(e){notice(e.message,true);}};
+refresh();setInterval(()=>{if(!busy)refresh();if($('#auto-inspect').checked)inspect();},2000);
+</script></body></html>

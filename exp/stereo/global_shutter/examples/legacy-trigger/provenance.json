@@ -1,0 +1,23 @@
+[
+  {
+    "host": "pi-left",
+    "source": "/home/pi/stereo_capture/main.cpp",
+    "local": "left-main.cpp",
+    "bytes": 1349,
+    "sha256": "b3e23e9af07b26f38021d8d8af4224987c8394f9635921b8594f736ac4683a76"
+  },
+  {
+    "host": "pi-right",
+    "source": "/home/pi/stereo_capture/main.cpp",
+    "local": "right-main.cpp",
+    "bytes": 1350,
+    "sha256": "3f174433a2d4998c3a82b121684c4879ad8e2cdb7b45c2320b46bdcda90b3135"
+  },
+  {
+    "host": "pi-right",
+    "source": "/home/pi/stereo_capture/CMakeLists.txt",
+    "local": "right-CMakeLists.txt",
+    "bytes": 280,
+    "sha256": "d354a2eff2fafc8b05ef7231206e5e9693f231e37db282c035360fefbd24f8c1"
+  }
+]

@@ -1,0 +1,58 @@
+#!/bin/sh
+# LEFT PI ONLY. Reproduce the inspected legacy timing without replacing its files.
+set -eu
+chip=/sys/class/pwm/pwmchip0
+pwm=$chip/pwm0
+stop_pwm() {
+    if [ -e "$pwm/enable" ]; then
+        # A freshly exported channel has period=0; applying even enable=0 can
+        # fail in the driver until a valid period is configured.
+        if [ "$(cat "$pwm/enable")" != 0 ]; then
+            printf '0\n' > "$pwm/enable"
+        fi
+        [ "$(cat "$pwm/enable")" = 0 ]
+    fi
+}
+case "${1:-}" in
+    stop)
+        stop_pwm
+        echo "Shared trigger PWM disabled"
+        exit 0
+        ;;
+    start) ;;
+    *) echo "Usage: $0 start|stop" >&2; exit 2 ;;
+esac
+[ "$(cat /sys/module/imx296/parameters/trigger_mode)" = 1 ]
+/usr/bin/pinctrl get 18 | /bin/grep -F 'GPIO18 = PWM0' >/dev/null
+attempt=0
+while [ ! -d "$chip" ]; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 120 ] || { echo "PWM controller missing" >&2; exit 1; }
+    sleep 0.25
+done
+if [ ! -d "$pwm" ]; then
+    printf '0\n' > "$chip/export"
+fi
+attempt=0
+while [ ! -w "$pwm/enable" ]; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 40 ] || { echo "PWM channel unavailable" >&2; exit 1; }
+    sleep 0.05
+done
+# Any failed configuration/readback must leave the source disabled.
+trap 'stop_pwm' EXIT
+stop_pwm
+if [ "$(cat "$pwm/period")" != 0 ]; then
+    printf '0\n' > "$pwm/duty_cycle"
+fi
+printf '33333333\n' > "$pwm/period"
+printf 'inversed\n' > "$pwm/polarity"
+printf '5985740\n' > "$pwm/duty_cycle"
+[ "$(cat "$pwm/period")" = 33333333 ]
+[ "$(cat "$pwm/duty_cycle")" = 5985740 ]
+[ "$(cat "$pwm/polarity")" = inversed ]
+printf '1\n' > "$pwm/enable"
+[ "$(cat "$pwm/enable")" = 1 ]
+trap - EXIT
+echo "Shared trigger PWM enabled: period=33333333 ns, low=5985740 ns, polarity=inversed"
+echo "Nominal 30 Hz / 6000 us exposure; electrical timing is not measured by this service"

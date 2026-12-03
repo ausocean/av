@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ausocean-stereo-camera"
+version = "0.1.0"
+description = "Hardware diagnostics and validation for the AusOcean stereo rig"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.9"]
+vision = ["numpy>=2.2", "opencv-python-headless>=4.11"]
+
+[project.scripts]
+stereo-camera = "stereo_camera.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+stereo_camera = ["*.sh", "*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+pythonpath = ["src"]
+markers = ["hardware: explicitly enabled tests requiring the physical stereo rig"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

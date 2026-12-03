@@ -1,0 +1,17 @@
+#!/bin/sh
+# Both Pis: enforce the boot default even if an initramfs loaded the module first.
+set -eu
+/sbin/modprobe imx296
+parameter=/sys/module/imx296/parameters/trigger_mode
+attempt=0
+while [ ! -w "$parameter" ]; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 120 ]; then
+        echo "IMX296 trigger parameter unavailable after 30 seconds" >&2
+        exit 1
+    fi
+    sleep 0.25
+done
+printf '1\n' > "$parameter"
+[ "$(cat "$parameter")" = 1 ]
+echo "IMX296 external-trigger mode verified: 1"

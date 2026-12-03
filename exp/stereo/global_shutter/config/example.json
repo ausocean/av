@@ -1,0 +1,6 @@
+{
+  "left_host": "pi-left",
+  "right_host": "pi-right",
+  "connect_timeout_s": 8,
+  "probe_timeout_s": 45
+}

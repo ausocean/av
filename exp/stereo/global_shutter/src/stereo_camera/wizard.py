@@ -1,0 +1,808 @@
+"""Persistent calibration wizard using the preview's existing camera streams."""
+
+import base64
+import hashlib
+import json
+import math
+import random
+import re
+import threading
+import time
+import uuid
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+from stereo_camera import calibration as geometry
+
+
+def utc():
+    return datetime.now(UTC).isoformat()
+
+
+def write_json(path, value):
+    """Atomically replace this session's index; raw captures always use new paths."""
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+    temporary.replace(path)
+
+
+def image_data(image):
+    return "data:image/jpeg;base64," + base64.b64encode(geometry.jpeg(image)).decode()
+
+
+class CalibrationWizard:
+    """Serialize jobs and retain raw attempts, immutable splits and trial evidence."""
+
+    def __init__(self, streams, root, acquisition):
+        self.streams, self.root, self.acquisition = streams, Path(root), acquisition
+        self.lock = threading.RLock()
+        self.session = None
+        self.directory = None
+        self.model = None
+        self.job = {"state": "idle", "stage": "Create or resume a session", "percent": 0}
+        self.worker = None
+        self.frame = None
+        self.tracker = None
+
+    def _save(self):
+        write_json(self.directory / "session.json", self.session)
+
+    def _require_session(self):
+        if self.session is None:
+            raise ValueError("Create or resume a session first")
+        if self.job["state"] == "running":
+            raise ValueError("Calibration is running; wait for it to finish")
+
+    def _dependency(self):
+        try:
+            cv, np = geometry.vision()
+            return {"available": True, "opencv": cv.__version__, "numpy": np.__version__}
+        except ValueError as exc:
+            return {"available": False, "error": str(exc)}
+
+    def status(self):
+        with self.lock:
+            sessions = []
+            if self.root.exists():
+                for path in sorted(self.root.glob("*/session.json"), reverse=True)[:30]:
+                    try:
+                        saved = json.loads(path.read_text())
+                        sessions.append(
+                            {
+                                "id": path.parent.name,
+                                "created": saved["created_utc"],
+                                "medium": saved["settings"]["medium"],
+                            }
+                        )
+                    except (OSError, ValueError, KeyError):
+                        continue
+            return {
+                "defaults": geometry.DEFAULT_SETUP,
+                "acquisition": self.acquisition,
+                "dependencies": self._dependency(),
+                "sessions": sessions,
+                "session": self.session,
+                "job": dict(self.job),
+                "calibration_loaded": self.model is not None,
+                "tracking": self.tracker is not None,
+            }
+
+    def _snapshot(self):
+        raw, source = {}, {}
+        for side, stream in self.streams.items():
+            with stream.condition:
+                if stream.frame is None or not stream.status()["live"]:
+                    raise ValueError(f"{side} camera is not live")
+                raw[side] = bytes(stream.frame)
+                source[side] = {
+                    "receiver_counter": stream.sequence,
+                    "receipt_monotonic_s": stream.updated,
+                    "sha256": hashlib.sha256(raw[side]).hexdigest(),
+                }
+        return raw, {
+            "captured_utc": utc(),
+            "sources": source,
+            "acquisition": self.acquisition,
+            "association": "Independent latest preview frames; NOT hardware event IDs",
+            "d3_status": "BLOCKED",
+            "timing_source": "Laptop receipt clocks",
+        }
+
+    def _images(self, raw):
+        images = [geometry.decode(raw[side]) for side in ("left", "right")]
+        if images[0].shape != images[1].shape:
+            raise ValueError("Camera image sizes differ")
+        return images
+
+    def _corners(self, images):
+        settings = self.session["settings"]
+        return [geometry.detect(image, settings, right=i == 1) for i, image in enumerate(images)]
+
+    def _write_raw(self, folder, raw, metadata):
+        folder.mkdir(parents=True, exist_ok=False)
+        for side, data in raw.items():
+            (folder / f"{side}.jpg").write_bytes(data)
+        write_json(folder / "source.json", metadata)
+
+    def inspect(self, data=None):
+        """Inspect a snapshot and optionally save that exact detected pair."""
+        with self.lock:
+            self._require_session()
+            cv, _ = geometry.vision()
+            raw, metadata = self._snapshot()
+            images = self._images(raw)
+            output, found, detected = {}, True, []
+            for side, image in zip(("left", "right"), images, strict=True):
+                try:
+                    corners = geometry.detect(
+                        image, self.session["settings"], right=side == "right"
+                    )
+                    detected.append(corners)
+                    cv.drawChessboardCorners(
+                        image,
+                        (
+                            self.session["settings"]["board_columns"],
+                            self.session["settings"]["board_rows"],
+                        ),
+                        corners,
+                        True,
+                    )
+                    origin = tuple(int(v) for v in corners[0, 0])
+                    cv.circle(image, origin, 12, (0, 255, 255), 3)
+                    cv.putText(
+                        image, "ORIGIN", origin, cv.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2
+                    )
+                except ValueError:
+                    found = False
+                image = cv.resize(image, (720, round(image.shape[0] * 720 / image.shape[1])))
+                output[side] = image_data(image)
+            result = {"images": output, "detected_both": found}
+            if data and data.get("auto_save") is True and found:
+                duplicate = any(
+                    previous["source"]["sources"][side]["sha256"]
+                    == metadata["sources"][side]["sha256"]
+                    for previous in self.session["pairs"]
+                    for side in ("left", "right")
+                )
+                if duplicate:
+                    result["auto_save"] = {"state": "skipped", "reason": "Frame already saved"}
+                elif self._similar_pose(detected, images[0].shape[1]):
+                    result["auto_save"] = {"state": "skipped", "reason": "Same board pose; move or tilt the board"}
+                else:
+                    try:
+                        saved = self._capture(data, snapshot=(raw, metadata), detected=detected)
+                        result["auto_save"] = {"state": "saved", "pair_id": saved["pair"]["id"]}
+                    except ValueError as exc:
+                        result["auto_save"] = {"state": "stopped", "reason": str(exc)}
+            return result
+
+    def _similar_pose(self, corners, width):
+        """Reject automatic samples with nearly unchanged corner geometry."""
+        _, np = geometry.vision()
+        threshold = max(5, width * 0.005)
+        for pair in self.session["pairs"]:
+            path = self.directory / "captures" / pair["id"] / "corners.npz"
+            with np.load(path, allow_pickle=False) as previous:
+                if all(float(np.sqrt(np.mean(np.sum((current - previous[side]) ** 2, axis=2))))
+                       <= threshold for side, current in zip(("left", "right"), corners, strict=True)):
+                    return True
+        return False
+
+    def _edit_captures(self, data):
+        if self.session.get("split_frozen") or self.session.get("fit_directory"):
+            raise ValueError("Calibration split is frozen; start a new session to change its evidence")
+        ids = data.get("ids")
+        if not isinstance(ids, list) or not ids or any(not isinstance(i, str) for i in ids):
+            raise ValueError("Select capture IDs first")
+        restore = data.get("restore") is True
+        excluded = self.session.setdefault("excluded_pairs", [])
+        source = excluded if restore else self.session["pairs"]
+        selected = [p for p in source if p["id"] in ids]
+        if set(ids) != {p["id"] for p in selected}:
+            raise ValueError("Selection contains unavailable captures")
+        destination = self.session["pairs"] if restore else excluded
+        source[:] = [p for p in source if p["id"] not in ids]
+        destination.extend(selected)
+        destination.sort(key=lambda p: p["id"])
+        self.session.setdefault("capture_edits", []).append(
+            {"utc": utc(), "ids": ids, "action": "restore" if restore else "delete_from_calibration"}
+        )
+        self.session["coverage"] = self._coverage()
+        self._save()
+        return {"changed": len(selected), "raw_files_preserved": True}
+
+    def _freeze_random_split(self):
+        if self.session.get("split_frozen"):
+            return
+        pairs = self.session["pairs"]
+        count = max(3, math.ceil(len(pairs) * 0.1))
+        if len(pairs) - count < self.session["settings"]["training_goal"]:
+            raise ValueError("Collect enough pairs for the training goal plus 10% held out (minimum three)")
+        heldout = set(random.SystemRandom().sample([p["id"] for p in pairs], count))
+        for pair in pairs:
+            pair["role"] = "heldout" if pair["id"] in heldout else "training"
+        self.session["split_policy"] = {"fraction": 0.1, "minimum": 3, "selection": "random before fitting"}
+        self.session["split_frozen"] = {p["id"]: p["role"] for p in pairs}
+        self.session["split_frozen_utc"] = utc()
+        self.session["coverage"] = self._coverage()
+        self._save()
+
+    def _coverage(self):
+        records = [p for p in self.session["pairs"] if p["role"] == "training"]
+        per_camera = {}
+        for side in ("left", "right"):
+            per_camera[side] = geometry.coverage([p["descriptors"][side] for p in records])
+        # Report the less-covered camera, not an average that hides poor coverage.
+        combined = [
+            {**left, "percent": min(left["percent"], right["percent"])}
+            for left, right in zip(per_camera["left"], per_camera["right"], strict=True)
+        ]
+        distances = [p["distance_mm"] for p in records if p.get("distance_mm") is not None]
+        target = self.session["settings"]["test_distance_mm"]
+        bins = {"near": False, "working": False, "far": False}
+        for distance in distances:
+            key = (
+                "near"
+                if distance < target * 0.75
+                else ("far" if distance > target * 1.25 else "working")
+            )
+            bins[key] = True
+        combined.append(
+            {
+                "label": "Tape distance ranges",
+                "percent": round(sum(bins.values()) / 3 * 100),
+                "span": max(distances) - min(distances) if distances else 0,
+            }
+        )
+        return {
+            "bars": combined,
+            "per_camera": per_camera,
+            "training": len(records),
+            "heldout": sum(p["role"] == "heldout" for p in self.session["pairs"]),
+            "tape_distance_mm": {
+                "minimum": min(distances) if distances else None,
+                "maximum": max(distances) if distances else None,
+                "bins": bins,
+                "near_below": target * 0.75,
+                "far_above": target * 1.25,
+            },
+        }
+
+    def _capture(self, data, *, snapshot=None, detected=None):
+        self._require_session()
+        if self.session.get("fit_directory") or self.session.get("split_frozen"):
+            raise ValueError(
+                "Split is frozen. Create a new session for additional calibration images"
+            )
+        if not self.acquisition.get("external_trigger") and data.get("stationary") is not True:
+            raise ValueError(
+                "Confirm target and rig are stationary and origins match before capture"
+            )
+        role = data.get("role")
+        if role not in ("training", "heldout"):
+            raise ValueError("Choose training or heldout before capture")
+        if len(self.session["attempts"]) >= 150:
+            raise ValueError("Session capture limit reached; create a new session")
+        distance = data.get("distance_mm")
+        if distance is not None:
+            if isinstance(distance, bool) or not isinstance(distance, (int, float)):
+                raise ValueError("Measured distance must be numeric or blank")
+            if not 1 <= distance <= 100000:
+                raise ValueError("Invalid measured distance")
+        raw, metadata = snapshot if snapshot is not None else self._snapshot()
+        metadata["stationary_confirmed"] = data.get("stationary") is True
+        number = len(self.session["attempts"]) + 1
+        folder = self.directory / "captures" / f"{number:04d}"
+        self._write_raw(folder, raw, metadata)
+        record = {
+            "id": f"{number:04d}",
+            "role": role,
+            "source": metadata,
+            "distance_mm": distance,
+            "status": "FAILED",
+        }
+        self.session["attempts"].append(record)
+        try:
+            for previous in self.session["pairs"]:
+                if any(
+                    previous["source"]["sources"][s]["sha256"] == metadata["sources"][s]["sha256"]
+                    for s in ("left", "right")
+                ):
+                    raise ValueError(
+                        "Repeated camera frame; move the board and wait for new frames"
+                    )
+            images = self._images(raw)
+            size = list(images[0].shape[1::-1])
+            if self.session.get("image_size") not in (None, size):
+                raise ValueError("Image resolution changed; start a new calibration session")
+            corners = detected if detected is not None else self._corners(images)
+            _, np = geometry.vision()
+            np.savez(folder / "corners.npz", left=corners[0], right=corners[1])
+            record["descriptors"] = {
+                s: geometry.pose_descriptor(c, size, self.session["settings"])
+                for s, c in zip(("left", "right"), corners, strict=True)
+            }
+            record["status"] = "COLLECTED"
+            self.session["pairs"].append(dict(record))
+            self.session["image_size"] = size
+            self.session["coverage"] = self._coverage()
+        except Exception as exc:
+            record["error"] = str(exc)
+            raise
+        finally:
+            write_json(folder / "attempt.json", record)
+            self._save()
+        return {"pair": record, "coverage": self.session["coverage"]}
+
+    def _load_corners(self, pairs, normalize=True):
+        _, np = geometry.vision()
+        output = []
+        for record in pairs:
+            with np.load(
+                self.directory / "captures" / record["id"] / "corners.npz", allow_pickle=False
+            ) as saved:
+                left, right = saved["left"], saved["right"]
+                if normalize:
+                    left, right, _ = geometry.align_corner_order(
+                        left, right, self.session["settings"]["board_columns"]
+                    )
+                output.append((left, right))
+        return output
+
+    def _stage(self, stage, percent):
+        with self.lock:
+            self.job = {"state": "running", "stage": stage, "percent": percent}
+
+    def _fit(self):
+        try:
+            cv, np = geometry.vision()
+            training = [p for p in self.session["pairs"] if p["role"] == "training"]
+            heldout = [p for p in self.session["pairs"] if p["role"] == "heldout"]
+            folder = self.directory / ("fit-" + uuid.uuid4().hex[:10])
+            folder.mkdir()
+            self._stage("Fit intrinsics and stereo pose (OpenCV)", 15)
+            model, metrics = geometry.fit_stereo(
+                self._load_corners(training, normalize=False),
+                self.session["settings"],
+                tuple(self.session["image_size"]),
+            )
+            self._stage("Save and reload parameters and rectification maps", 55)
+            np.savez_compressed(folder / "calibration.npz", **model)
+            with np.load(folder / "calibration.npz", allow_pickle=False) as saved:
+                model = {key: saved[key] for key in saved.files}
+            self._stage("Evaluate reserved pairs (excluded from fitting)", 65)
+            validation = geometry.heldout_errors(model, self._load_corners(heldout))
+            report = {
+                "created_utc": utc(),
+                "settings": self.session["settings"],
+                "model": "OpenCV pinhole + distortion; wet fit is an approximation",
+                "metrics": metrics,
+                "validation": validation,
+                "training_ids": [p["id"] for p in training],
+                "heldout_ids": [p["id"] for p in heldout],
+                "corner_order_alignment": {
+                    "method": "Row and column directions in near-parallel camera views",
+                    "right_reversed_ids": [
+                        p["id"] for p, (l, r) in zip(
+                            self.session["pairs"], self._load_corners(self.session["pairs"], normalize=False), strict=True
+                        ) if geometry.align_corner_order(l, r, self.session["settings"]["board_columns"])[2]
+                    ],
+                    "raw_detections_preserved": True,
+                },
+                "software": self._dependency(),
+                "d3_status": "BLOCKED",
+                "limitation": "Latest preview snapshots; matching trigger-event association is unverified",
+            }
+            report["training_pose_estimates"] = []
+            board = geometry.object_points(self.session["settings"])
+            centre = board.mean(axis=0).reshape(3, 1)
+            for pair, corners in zip(training, self._load_corners(training), strict=True):
+                ok, rotation_vector, translation_vector = cv.solvePnP(
+                    board, corners[0], model["K1"], model["D1"]
+                )
+                if ok:
+                    rotation_matrix, _ = cv.Rodrigues(rotation_vector)
+                    camera_centre = rotation_matrix @ centre + translation_vector
+                    normal_z = abs(float(rotation_matrix[2, 2]))
+                    report["training_pose_estimates"].append(
+                        {
+                            "pair_id": pair["id"],
+                            "source": "Fitted pinhole board pose; not tape measurement",
+                            "centre_range_mm": float(np.linalg.norm(camera_centre)),
+                            "centre_depth_mm": float(camera_centre[2, 0]),
+                            "tilt_degrees": float(np.degrees(np.arccos(np.clip(normal_z, 0, 1)))),
+                            "roll_degrees": float(
+                                np.degrees(np.arctan2(rotation_matrix[1, 0], rotation_matrix[0, 0]))
+                            ),
+                        }
+                    )
+            # Persist the actual matrices in portable JSON as well as the map archive.
+            report["parameters"] = {
+                key: model[key].tolist()
+                for key in ("K1", "D1", "K2", "D2", "R", "T", "R1", "R2", "P1", "P2", "Q", "size")
+            }
+            for i, pair in enumerate(heldout):
+                self._stage(f"Save held-out rectified views {i + 1}/{len(heldout)}", 70)
+                capture = self.directory / "captures" / pair["id"]
+                images = [
+                    geometry.decode((capture / f"{s}.jpg").read_bytes()) for s in ("left", "right")
+                ]
+                rectified = geometry.rectify(model, *images)
+                for side, image in zip(("left", "right"), rectified, strict=True):
+                    (folder / f"heldout-{pair['id']}-{side}.jpg").write_bytes(geometry.jpeg(image))
+                guides = np.hstack(rectified)
+                for y in range(0, guides.shape[0], 60):
+                    cv.line(guides, (0, y), (guides.shape[1], y), (0, 255, 120), 1)
+                (folder / f"heldout-{pair['id']}-guides.jpg").write_bytes(geometry.jpeg(guides))
+                if i == 0:
+                    _, _, disparity, colored = geometry.disparity_view(
+                        model, rectified, self.session["settings"]
+                    )
+                    np.save(folder / "disparity.npy", disparity)
+                    (folder / "disparity.jpg").write_bytes(geometry.jpeg(colored))
+            write_json(folder / "calibration.json", report)
+            with self.lock:
+                if self.session.get("fit_directory"):
+                    self.session["trials"] = []
+                    self.session.pop("d6", None)
+                    self.frame, self.tracker = None, None
+                self.model = model
+                self.session["fit_directory"] = folder.name
+                self.session["calibration"] = report
+                self.session["files"] = [f"{folder.name}/{p.name}" for p in folder.iterdir()]
+                self.job = {
+                    "state": "complete",
+                    "stage": f"Held-out geometry {validation['status']}",
+                    "percent": 100,
+                }
+                self.session["job"] = dict(self.job)
+                self._save()
+        except Exception as exc:
+            with self.lock:
+                self.job = {"state": "error", "stage": str(exc), "percent": 0}
+                self.session["job"] = dict(self.job)
+                self._save()
+
+    def _live(self):
+        self._require_session()
+        if self.model is None:
+            raise ValueError("Fit or reload a calibration first")
+        raw, metadata = self._snapshot()
+        hashes = [metadata["sources"][s]["sha256"] for s in ("left", "right")]
+        if self.frame and hashes == self.frame["hashes"]:
+            raise ValueError("No new camera frames; previous measurements are stale")
+        images = self._images(raw)
+        rectified = geometry.rectify(self.model, *images)
+        views, projections, disparity, colored = geometry.disparity_view(
+            self.model, rectified, self.session["settings"]
+        )
+        frame = {
+            "id": uuid.uuid4().hex,
+            "raw": raw,
+            "source": metadata,
+            "rectified": rectified,
+            "views": views,
+            "projections": projections,
+            "disparity": disparity,
+            "colored": colored,
+            "hashes": hashes,
+            "created": time.monotonic(),
+        }
+        tracking = {"state": "off"}
+        if self.tracker:
+            try:
+                if time.monotonic() - self.tracker["updated"] > 3:
+                    raise ValueError("Tracking lost: frame gap exceeds three seconds")
+                roi = geometry.track_roi(self.tracker["image"], views[0], self.tracker["roi"])
+                # Failed depth does not fabricate a size, but optical tracking can continue.
+                self.tracker = {"image": views[0], "roi": roi, "updated": time.monotonic()}
+                tracking = {"state": "tracking", "roi": roi}
+                try:
+                    tracking["size"] = geometry.roi_size(projections, disparity, roi)
+                except ValueError as exc:
+                    tracking["error"] = str(exc)
+            except ValueError as exc:
+                tracking = {"state": "lost", "error": str(exc)}
+                self.tracker = None
+        frame["tracking"] = tracking
+        self.frame = frame
+        return {
+            "frame_id": frame["id"],
+            "width": views[0].shape[1],
+            "height": views[0].shape[0],
+            "images": {
+                "left": image_data(views[0]),
+                "right": image_data(views[1]),
+                "disparity": image_data(colored),
+            },
+            "tracking": tracking,
+            "source": metadata,
+            "calibration_status": self.session["calibration"]["validation"]["status"],
+            "warning": "Independent preview frames. Moving-object sizes experimental; D3 BLOCKED",
+        }
+
+    def _frame(self, data):
+        if self.frame is None or data.get("frame_id") != self.frame["id"]:
+            raise ValueError("Displayed frame expired; refresh or freeze a new view")
+        return self.frame
+
+    def _save_view(self, frame, prefix):
+        folder = self.directory / prefix / uuid.uuid4().hex[:12]
+        self._write_raw(folder, frame["raw"], frame["source"])
+        for side, image in zip(("left", "right"), frame["rectified"], strict=True):
+            (folder / f"rectified-{side}.jpg").write_bytes(geometry.jpeg(image))
+        (folder / "disparity.jpg").write_bytes(geometry.jpeg(frame["colored"]))
+        _, np = geometry.vision()
+        np.save(folder / "disparity.npy", frame["disparity"])
+        write_json(
+            folder / "view.json",
+            {
+                "frame_id": frame["id"],
+                "settings": self.session["settings"],
+                "calibration": self.session["fit_directory"],
+                "projections": [p.tolist() for p in frame["projections"]],
+                "tracking": frame.get("tracking", {"state": "off"}),
+            },
+        )
+        return folder
+
+    def action(self, action, data):
+        with self.lock:
+            if action == "new":
+                if self.job["state"] == "running":
+                    raise ValueError("Wait for calibration to finish")
+                settings = geometry.validate_setup(data.get("settings", {}))
+                geometry.vision()
+                name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+                self.directory = self.root / name
+                self.directory.mkdir(parents=True, exist_ok=False)
+                self.session = {
+                    "id": name,
+                    "created_utc": utc(),
+                    "settings": settings,
+                    "pairs": [],
+                    "attempts": [],
+                    "trials": [],
+                    "files": [],
+                    "acquisition": self.acquisition,
+                    "d3_status": "BLOCKED",
+                }
+                self.session["coverage"] = self._coverage()
+                self.model, self.frame, self.tracker = None, None, None
+                self.job = {
+                    "state": "idle",
+                    "stage": "Capture varied checkerboard poses",
+                    "percent": 0,
+                }
+                self._save()
+                return {"id": name}
+            if action == "load":
+                if self.job["state"] == "running":
+                    raise ValueError("Wait for calibration to finish")
+                folder = self.safe_session(data.get("id", ""))
+                session = json.loads((folder / "session.json").read_text())
+                geometry.validate_setup(session["settings"])
+                if session["acquisition"] != self.acquisition:
+                    raise ValueError("Saved acquisition mode/settings differ from this preview")
+                model = None
+                if session.get("fit_directory"):
+                    _, np = geometry.vision()
+                    model_path = (folder / session["fit_directory"] / "calibration.npz").resolve()
+                    if not model_path.is_relative_to(folder.resolve()):
+                        raise ValueError("Invalid model path")
+                    with np.load(model_path, allow_pickle=False) as archive:
+                        model = {key: archive[key] for key in archive.files}
+                self.directory, self.session, self.model = folder, session, model
+                self.frame, self.tracker = None, None
+                self.job = session.get(
+                    "job", {"state": "idle", "stage": "Session resumed", "percent": 0}
+                )
+                if self.job["state"] == "running":
+                    self.job = {
+                        "state": "error",
+                        "stage": "Previous fit interrupted; retry allowed",
+                        "percent": 0,
+                    }
+                return {"id": session["id"]}
+            self._require_session()
+            if action == "inspect":
+                return self.inspect(data)
+            if action == "capture":
+                return self._capture(data)
+            if action == "edit-captures":
+                return self._edit_captures(data)
+            if action == "reprocess":
+                if not self.session.get("split_frozen") or not self.session.get("calibration"):
+                    raise ValueError("Generate the first calibration before reprocessing")
+                self.session.setdefault("previous_fits", []).append({
+                    "archived_utc": utc(), "fit_directory": self.session["fit_directory"],
+                    "calibration": self.session["calibration"], "files": list(self.session["files"]),
+                    "trials": list(self.session["trials"]), "d6": self.session.get("d6"),
+                })
+                self._save()
+                self._stage("Reprocess saved captures with the existing frozen split", 5)
+                self.worker = threading.Thread(target=self._fit, daemon=True, name="stereo-calibration")
+                self.worker.start()
+                return dict(self.job)
+            if action == "fit":
+                if self.model is not None:
+                    raise ValueError("Calibration already saved; create a new session to refit")
+                self._freeze_random_split()
+                self._stage("Freeze split and prepare calibration", 5)
+                self.worker = threading.Thread(
+                    target=self._fit, daemon=True, name="stereo-calibration"
+                )
+                self.worker.start()
+                return dict(self.job)
+            if action == "live":
+                return self._live()
+            if action == "stop-tracking":
+                self.tracker = None
+                return {"state": "off"}
+            if action == "roi":
+                frame = self._frame(data)
+                if time.monotonic() - frame["created"] > 15:
+                    raise ValueError(
+                        "ROI selection view is over 15 seconds old; refresh before tracking"
+                    )
+                roi = data.get("roi")
+                if not isinstance(roi, list) or len(roi) != 4:
+                    raise ValueError("Invalid ROI")
+                _, np = geometry.vision()
+                if not np.isfinite(np.asarray(roi, float)).all():
+                    raise ValueError("Invalid ROI coordinates")
+                roi = [int(v) for v in roi]
+                # Validate bounds even if disparity is unavailable.
+                x, y, w, h = roi
+                height, width = frame["views"][0].shape[:2]
+                if x < 0 or y < 0 or min(w, h) < 12 or x + w > width or y + h > height:
+                    raise ValueError(
+                        "Draw a rectangle entirely inside the left view, minimum 12 px"
+                    )
+                self.tracker = {"image": frame["views"][0], "roi": roi, "updated": time.monotonic()}
+                result = {"state": "tracking", "roi": roi}
+                try:
+                    if time.monotonic() - frame["created"] > 3:
+                        raise ValueError(
+                            "ROI selected; waiting for fresh tracking frame before sizing"
+                        )
+                    result["size"] = geometry.roi_size(
+                        frame["projections"], frame["disparity"], roi
+                    )
+                except ValueError as exc:
+                    result["error"] = str(exc)
+                frame["tracking"] = result
+                return result
+            if action == "save-view":
+                folder = self._save_view(self._frame(data), "views")
+                return {"directory": str(folder), "files": self._register(folder)}
+            if action == "measure":
+                return self._measure(data)
+            if action == "export":
+                name = "evidence-" + uuid.uuid4().hex[:10] + ".zip"
+                target = self.directory / name
+                with zipfile.ZipFile(target, "x", zipfile.ZIP_DEFLATED) as archive:
+                    for path in sorted(self.directory.rglob("*")):
+                        if path.is_file() and path.suffix not in (".zip", ".tmp"):
+                            archive.write(path, path.relative_to(self.directory))
+                return {"url": f"/wizard/file/{self.session['id']}/{name}"}
+            raise ValueError("Unknown wizard action")
+
+    def _register(self, folder):
+        names = [
+            str(p.relative_to(self.directory)) for p in sorted(folder.iterdir()) if p.is_file()
+        ]
+        self.session["files"].extend(names)
+        self._save()
+        return names
+
+    def _measure(self, data):
+        frame = self._frame(data)
+        settings = self.session["settings"]
+        if settings["medium"] != "air":
+            raise ValueError(
+                "D6 acceptance trials are above water; use saved views for pool exploration"
+            )
+        if self.session["calibration"]["validation"]["status"] != "PASS":
+            raise ValueError("Held-out calibration must pass before D6 acceptance trials")
+        if data.get("stationary_at_distance") is not True:
+            raise ValueError("Confirm stationary target at the agreed measured distance")
+        if any(
+            any(
+                trial["source"]["sources"][s]["sha256"] == frame["source"]["sources"][s]["sha256"]
+                for s in ("left", "right")
+            )
+            for trial in self.session["trials"]
+        ):
+            raise ValueError("This capture is already a trial; refresh and capture independently")
+        cv, np = geometry.vision()
+        left, right = data.get("left", []), data.get("right", [])
+        h, w = frame["views"][0].shape[:2]
+        for points in (left, right):
+            a = np.asarray(points, float)
+            if a.shape != (2, 2) or not np.isfinite(a).all() or np.any(a < 0):
+                raise ValueError("Select two endpoints in each image")
+            if np.any(a[:, 0] >= w) or np.any(a[:, 1] >= h):
+                raise ValueError("Endpoint outside image")
+        # Save the attempted trial even if geometry is invalid.
+        folder = self._save_view(frame, "trials")
+        result = {
+            "id": folder.name,
+            "source": frame["source"],
+            "left": left,
+            "right": right,
+            "known_mm": settings["known_dimension_mm"],
+            "distance_mm": settings["test_distance_mm"],
+            "distance_source": "Operator confirms tape-measured setup; not sensor-estimated range",
+            "calibration": self.session["fit_directory"],
+            "status": "FAIL",
+        }
+        try:
+            length = geometry.endpoint_length(frame["projections"], left, right)
+            error = abs(length - result["known_mm"])
+            result.update(
+                length_mm=length,
+                absolute_error_mm=error,
+                percent_error=100 * error / result["known_mm"],
+                status="PASS" if error / result["known_mm"] <= 0.2 else "FAIL",
+            )
+        except ValueError as exc:
+            result["error"] = str(exc)
+        annotated = []
+        for image, points in zip(frame["views"], (left, right), strict=True):
+            image = image.copy()
+            a, b = [tuple(int(v) for v in p) for p in points]
+            cv.line(image, a, b, (0, 255, 200), 2)
+            for label, point in zip(("A", "B"), (a, b), strict=True):
+                cv.circle(image, point, 6, (0, 255, 200), 2)
+                cv.putText(image, label, point, cv.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 200), 2)
+            cv.putText(
+                image,
+                f"{result['status']} {result.get('length_mm', 0):.1f} mm"
+                f" / known {result['known_mm']} mm",
+                (15, 30),
+                cv.FONT_HERSHEY_SIMPLEX,
+                0.65,
+                (0, 255, 200),
+                2,
+            )
+            annotated.append(image)
+        (folder / "annotated.jpg").write_bytes(geometry.jpeg(np.hstack(annotated)))
+        write_json(folder / "measurement.json", result)
+        self.session["trials"].append(result)
+        trials = self.session["trials"]
+        # First three form the immutable acceptance run; later attempts remain exploratory.
+        status = (
+            "NOT TESTED"
+            if len(trials) < 3
+            else ("PASS" if sum(t["status"] == "PASS" for t in trials[:3]) >= 2 else "FAIL")
+        )
+        self.session["d6"] = {
+            "status": status,
+            "trial_ids": [t["id"] for t in trials[:3]],
+            "note": "First three separately captured attempts; D3 remains BLOCKED",
+        }
+        self._register(folder)
+        return result
+
+    def safe_session(self, name):
+        if not isinstance(name, str) or not re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{8}", name):
+            raise ValueError("Invalid session ID")
+        directory = (self.root / name).resolve()
+        if not directory.is_relative_to(self.root.resolve()):
+            raise ValueError("Session outside evidence directory")
+        return directory
+
+    def artifact(self, session, relative):
+        folder = self.safe_session(session)
+        path = (folder / relative).resolve()
+        if not path.is_relative_to(folder) or not path.is_file():
+            raise ValueError("Invalid artifact path")
+        if path.suffix not in (".jpg", ".json", ".npz", ".npy", ".zip"):
+            raise ValueError("Unsupported evidence file")
+        return path
+
+    def close(self):
+        if self.worker and self.worker.is_alive():
+            self.worker.join(timeout=10)
