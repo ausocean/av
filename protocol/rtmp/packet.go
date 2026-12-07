@@ -11,14 +11,13 @@ AUTHORS
   Alan Noble <alan@ausocean.org>
 
 LICENSE
-  Copyright (C) 2024 the Australian Ocean Lab (AusOcean). All Rights Reserved. 
+  Copyright (C) 2024 the Australian Ocean Lab (AusOcean). All Rights Reserved.
 
   The Software and all intellectual property rights associated
   therewith, including but not limited to copyrights, trademarks,
   patents, and trade secrets, are and will remain the exclusive
   property of the Australian Ocean Lab (AusOcean).
 */
-
 
 package rtmp
 
@@ -64,10 +63,11 @@ const (
 )
 
 // headerSizes defines header sizes for header types 0, 1, 2 and 3 respectively:
-//   0: full header (12 bytes)
-//   1: header without message ID (8 bytes)
-//   2: basic header + timestamp (4 byes)
-//   3: basic header (chunk type and stream ID) (1 byte)
+//
+//	0: full header (12 bytes)
+//	1: header without message ID (8 bytes)
+//	2: basic header + timestamp (4 byes)
+//	3: basic header (chunk type and stream ID) (1 byte)
 var headerSizes = [...]int{12, 8, 4, 1}
 
 // packet represents an RTMP packet.
@@ -405,6 +405,13 @@ func (pkt *packet) writeTo(c *Conn, queue bool) error {
 		// Defer sending small audio packets (at most once).
 		if pkt.packetType == packetTypeAudio && size < chunkSize {
 			c.deferred = buf[origIdx:][:size+hSize]
+			// Record this packet in channelsOut now because it will precede the
+			// next packet on the wire, otherwise the next packet on this channel
+			// could compress its header against an older packet's type/size.
+			if c.channelsOut[pkt.channel] == nil {
+				c.channelsOut[pkt.channel] = &packet{}
+			}
+			*(c.channelsOut[pkt.channel]) = *pkt
 			c.log(DebugLevel, pkg+"deferred sending packet", "size", size, "la", c.link.conn.LocalAddr(), "ra", c.link.conn.RemoteAddr())
 			return nil
 		}
