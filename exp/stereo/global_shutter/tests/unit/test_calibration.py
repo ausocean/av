@@ -19,8 +19,10 @@ class SetupTests(unittest.TestCase):
     def test_random_split_rounds_up_has_minimum_and_does_not_reshuffle(self):
         for total, heldout in ((23, 3), (51, 6), (120, 12)):
             wizard = CalibrationWizard({}, Path("unused"), {})
-            wizard.session = {"settings": {"training_goal": 20},
-                              "pairs": [{"id": str(i), "role": "training"} for i in range(total)]}
+            wizard.session = {
+                "settings": {"training_goal": 20},
+                "pairs": [{"id": str(i), "role": "training"} for i in range(total)],
+            }
             with patch.object(wizard, "_coverage", return_value={}), patch.object(wizard, "_save"):
                 wizard._freeze_random_split()
                 selected = dict(wizard.session["split_frozen"])
@@ -134,9 +136,13 @@ class GeometryTests(unittest.TestCase):
         image = self.np.full((480, 640, 3), 120, self.np.uint8)
         raw = geometry.jpeg(image)
         streams = {
-            side: SimpleNamespace(condition=threading.Condition(), frame=raw,
-                                  sequence=1, updated=time.monotonic(),
-                                  status=lambda: {"live": True})
+            side: SimpleNamespace(
+                condition=threading.Condition(),
+                frame=raw,
+                sequence=1,
+                updated=time.monotonic(),
+                status=lambda: {"live": True},
+            )
             for side in ("left", "right")
         }
         corners = self.pairs(1)[0]
@@ -380,16 +386,21 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(review.session["attempts"], wizard.session["attempts"])
             heldout = wizard.session["calibration"]["heldout_ids"]
             capture = f"captures/{heldout[0]}/right.jpg"
-            self.assertEqual((review.directory / capture).read_bytes(),
-                             (wizard.directory / capture).read_bytes())
+            self.assertEqual(
+                (review.directory / capture).read_bytes(), (wizard.directory / capture).read_bytes()
+            )
             overlays = review.directory / "review-overlays" / heldout[0]
-            self.assertEqual(review.capture_preview(copy_id, heldout[0], "right"),
-                             (overlays / "right.jpg").read_bytes())
+            self.assertEqual(
+                review.capture_preview(copy_id, heldout[0], "right"),
+                (overlays / "right.jpg").read_bytes(),
+            )
             review.action(
                 "reverse-origin", {"session_id": copy_id, "id": heldout[0], "flipped": True}
             )
-            self.assertEqual(review.capture_preview(copy_id, heldout[0], "right"),
-                             (overlays / "right-reversed.jpg").read_bytes())
+            self.assertEqual(
+                review.capture_preview(copy_id, heldout[0], "right"),
+                (overlays / "right-reversed.jpg").read_bytes(),
+            )
             review.action(
                 "reverse-origin", {"session_id": copy_id, "id": heldout[0], "flipped": False}
             )

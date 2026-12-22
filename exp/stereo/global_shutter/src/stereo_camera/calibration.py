@@ -189,9 +189,10 @@ def align_corner_order(left, right, columns, *, flip_right=False):
     """
     _, np = vision()
     left, right = np.asarray(left), np.asarray(right)
-    scores = [float(np.dot((left[index] - left[0]).ravel(),
-                           (right[index] - right[0]).ravel()))
-              for index in (columns - 1, len(left) - columns)]
+    scores = [
+        float(np.dot((left[index] - left[0]).ravel(), (right[index] - right[0]).ravel()))
+        for index in (columns - 1, len(left) - columns)
+    ]
     reverse = all(score < 0 for score in scores) != flip_right
     return left, right[::-1].copy() if reverse else right, reverse
 

@@ -48,8 +48,15 @@ def parse_camera_metadata(log: str) -> list[dict[str, Any]]:
 
 
 def capture_triggered_pair(
-    config: dict[str, Any], output: Path, seconds: int, width: int, height: int,
-    shutter_us: int, gain: float, red_gain: float, blue_gain: float,
+    config: dict[str, Any],
+    output: Path,
+    seconds: int,
+    width: int,
+    height: int,
+    shutter_us: int,
+    gain: float,
+    red_gain: float,
+    blue_gain: float,
 ) -> dict[str, Any]:
     """Acquire two bounded streams with external-trigger mode already enabled.
 
@@ -70,10 +77,14 @@ def capture_triggered_pair(
     """
     output.mkdir(parents=True, exist_ok=False)
     pipeline = {
-        "version": 1.0, "target": "bcm2835", "pipeline_handler": {
-            "min_unicam_buffers": 2, "min_total_unicam_buffers": 4,
+        "version": 1.0,
+        "target": "bcm2835",
+        "pipeline_handler": {
+            "min_unicam_buffers": 2,
+            "min_total_unicam_buffers": 4,
             "disable_startup_frame_drops": True,
-            "raw_mandatory_stream": True, "output0_mandatory_stream": True,
+            "raw_mandatory_stream": True,
+            "output0_mandatory_stream": True,
             "camera_timeout_value_ms": 60000,
         },
     }
@@ -83,28 +94,69 @@ def capture_triggered_pair(
         directory = output / side
         directory.mkdir()
         host = config[f"{side}_host"]
-        ssh = ["ssh", "-T", "-o", "BatchMode=yes", "-o",
-               f"ConnectTimeout={config['connect_timeout_s']}", host]
+        ssh = [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            f"ConnectTimeout={config['connect_timeout_s']}",
+            host,
+        ]
         result: dict[str, Any] = {"host": host, "status": "ERROR", "frames": 0}
         try:
             # Only a new per-run /tmp file is written remotely; system files are untouched.
             stage = subprocess.run(
-                ssh + ['umask 077; d=$(mktemp -d /tmp/ausocean-capture.XXXXXXXX) && '
-                       'cat > "$d/pipeline.json" && printf "%s" "$d"'],
-                input=json.dumps(pipeline), text=True, capture_output=True, timeout=20, check=True,
+                ssh
+                + [
+                    "umask 077; d=$(mktemp -d /tmp/ausocean-capture.XXXXXXXX) && "
+                    'cat > "$d/pipeline.json" && printf "%s" "$d"'
+                ],
+                input=json.dumps(pipeline),
+                text=True,
+                capture_output=True,
+                timeout=20,
+                check=True,
             )
             remote_dir = stage.stdout.strip()
             if not remote_dir.startswith("/tmp/ausocean-capture.") or "\n" in remote_dir:
                 raise ValueError("Unexpected remote staging directory")
             result["remote_staging_directory"] = remote_dir
-            camera = shlex.join([
-                "timeout", "--signal=INT", "--kill-after=3", f"{seconds}s",
-                "rpicam-vid", "--config", "/dev/null", "--nopreview", "--timeout", "0",
-                "--width", str(width), "--height", str(height), "--codec", "mjpeg",
-                "--quality", "85", "--shutter", str(shutter_us), "--gain", str(gain),
-                "--awbgains", f"{red_gain},{blue_gain}", "--flush", "--output", "-",
-                "--metadata", "/dev/stderr", "--metadata-format", "json",
-            ])
+            camera = shlex.join(
+                [
+                    "timeout",
+                    "--signal=INT",
+                    "--kill-after=3",
+                    f"{seconds}s",
+                    "rpicam-vid",
+                    "--config",
+                    "/dev/null",
+                    "--nopreview",
+                    "--timeout",
+                    "0",
+                    "--width",
+                    str(width),
+                    "--height",
+                    str(height),
+                    "--codec",
+                    "mjpeg",
+                    "--quality",
+                    "85",
+                    "--shutter",
+                    str(shutter_us),
+                    "--gain",
+                    str(gain),
+                    "--awbgains",
+                    f"{red_gain},{blue_gain}",
+                    "--flush",
+                    "--output",
+                    "-",
+                    "--metadata",
+                    "/dev/stderr",
+                    "--metadata-format",
+                    "json",
+                ]
+            )
             pipeline_path = shlex.quote(remote_dir + "/pipeline.json")
             command = ssh + [
                 'test "$(cat /sys/module/imx296/parameters/trigger_mode)" = 1 || '
@@ -117,7 +169,11 @@ def capture_triggered_pair(
             with (directory / "original.mjpeg").open("xb") as video:
                 with (directory / "metadata.log").open("xb") as log:
                     completed = subprocess.run(
-                        command, stdout=video, stderr=log, timeout=seconds + 15, check=False,
+                        command,
+                        stdout=video,
+                        stderr=log,
+                        timeout=seconds + 15,
+                        check=False,
                     )
             result["returncode"] = completed.returncode
             frames_dir = directory / "frames"
@@ -136,10 +192,15 @@ def capture_triggered_pair(
             stamps = [record["SensorTimestamp"] for record in metadata]
             monotonic = all(current > previous for previous, current in pairwise(stamps))
             result["sensor_timestamps_strictly_increasing"] = monotonic
-            result["status"] = "COLLECTED" if (
-                completed.returncode in (0, 124) and not buffer
-                and len(metadata) == result["frames"] and monotonic
-            ) else "ERROR"
+            if not result["frames"]:
+                result["error"] = "No complete camera frames received during the capture window"
+            elif (
+                completed.returncode in (0, 124)
+                and not buffer
+                and len(metadata) == result["frames"]
+                and monotonic
+            ):
+                result["status"] = "COLLECTED"
             result["timing_note"] = (
                 "SensorTimestamp values are local to each Pi; do not subtract across hosts. "
                 "Matching metadata/frame order is assumed by the native output path; "
@@ -156,12 +217,17 @@ def capture_triggered_pair(
         right = executor.submit(acquire, "right")
         report = {
             "purpose": "External-mode acquisition only; not a counted-event acceptance test",
-            "window_s": seconds, "requested_resolution": [width, height],
+            "window_s": seconds,
+            "requested_resolution": [width, height],
             "fixed_application_controls": {
-                "shutter_us": shutter_us, "gain": gain, "colour_gains": [red_gain, blue_gain],
+                "shutter_us": shutter_us,
+                "gain": gain,
+                "colour_gains": [red_gain, blue_gain],
             },
             "cameras": {"left": left.result(), "right": right.result()},
-            "trigger_events": None, "pairing_verified": False, "d3_status": "NOT TESTED",
+            "trigger_events": None,
+            "pairing_verified": False,
+            "d3_status": "NOT TESTED",
         }
     (output / "report.json").write_text(json.dumps(report, indent=2))
     return report

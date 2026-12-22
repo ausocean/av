@@ -55,14 +55,15 @@ class TriggerPreviewTests(unittest.TestCase):
         stream.sequence = 20
         failed = Mock(stdout=io.BytesIO(), stderr=io.BytesIO(b"ssh: Broken pipe\n"))
         failed.wait.return_value = 255
-        recovered = Mock(stdout=io.BytesIO(b"\xff\xd8new-frame\xff\xd9"),
-                         stderr=io.BytesIO())
+        recovered = Mock(stdout=io.BytesIO(b"\xff\xd8new-frame\xff\xd9"), stderr=io.BytesIO())
         recovered.wait.return_value = 0
         recorder = Mock()
         recorder.append.side_effect = lambda *args: stream.stopping.set()
         stream.recorder = recorder
-        with patch("stereo_camera.preview.subprocess.Popen", side_effect=[failed, recovered]), \
-                patch.object(stream.stopping, "wait", return_value=False) as wait:
+        with (
+            patch("stereo_camera.preview.subprocess.Popen", side_effect=[failed, recovered]),
+            patch.object(stream.stopping, "wait", return_value=False) as wait,
+        ):
             stream._run()
         self.assertEqual(stream.sequence, 21)
         self.assertEqual(stream.reconnects, 1)
@@ -75,8 +76,10 @@ class TriggerPreviewTests(unittest.TestCase):
         stream = CameraStream("pi-left", load_config(), 1456, 30, True)
         failed = Mock(stdout=io.BytesIO(), stderr=io.BytesIO(b"ssh: Connection timed out\n"))
         failed.wait.return_value = 255
-        with patch("stereo_camera.preview.subprocess.Popen", return_value=failed), \
-                patch.object(stream.stopping, "wait", return_value=True):
+        with (
+            patch("stereo_camera.preview.subprocess.Popen", return_value=failed),
+            patch.object(stream.stopping, "wait", return_value=True),
+        ):
             stream._run()
         self.assertIn("SSH exit 255", stream.error)
         self.assertIn("Connection timed out", stream.error)

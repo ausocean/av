@@ -20,8 +20,14 @@ SESSION_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
 class RecordingManager:
     """Serialize recording state and preserve each received frame on the laptop."""
 
-    def __init__(self, root: Path, fps: int, hosts: dict[str, str],
-                 external_trigger: bool = False, rotation_degrees: int = 0):
+    def __init__(
+        self,
+        root: Path,
+        fps: int,
+        hosts: dict[str, str],
+        external_trigger: bool = False,
+        rotation_degrees: int = 0,
+    ):
         """Initialise storage settings without starting a recording.
 
         Args:
@@ -52,17 +58,26 @@ class RecordingManager:
             for side in self.hosts:
                 (directory / side).mkdir()
             self.current = {
-                "id": session_id, "state": "recording",
+                "id": session_id,
+                "state": "recording",
                 "started_utc": datetime.now(UTC).isoformat(),
-                "hosts": self.hosts, "requested_fps": self.fps,
-                "frames": dict.fromkeys(self.hosts, 0), "error": "",
-                "videos": [], "frames_zip": False,
-                "acquisition": {"trigger_mode": int(self.external_trigger),
-                                "event_identifiers_available": False,
-                                "rotation_degrees": self.rotation_degrees},
-                "timing_note": ("External-trigger mode 1, fixed shutter 6000 us, gain 1, "
-                "colour gains 2.4/2.2. Event association is unverified. "
-                if self.external_trigger else "Independent free-running frames. ")
+                "hosts": self.hosts,
+                "requested_fps": self.fps,
+                "frames": dict.fromkeys(self.hosts, 0),
+                "error": "",
+                "videos": [],
+                "frames_zip": False,
+                "acquisition": {
+                    "trigger_mode": int(self.external_trigger),
+                    "event_identifiers_available": False,
+                    "rotation_degrees": self.rotation_degrees,
+                },
+                "timing_note": (
+                    "External-trigger mode 1, fixed shutter 6000 us, gain 1, "
+                    "colour gains 2.4/2.2. Event association is unverified. "
+                    if self.external_trigger
+                    else "Independent free-running frames. "
+                )
                 + "Counters are local preview "
                 "counters, not trigger IDs. Timestamps are laptop arrival times, not exposures. "
                 "MP4 playback uses the requested constant frame rate, not measured timing.",
@@ -98,7 +113,9 @@ class RecordingManager:
                 with (directory / relative).open("xb") as output:
                     output.write(frame)
                 record = {
-                    "side": side, "file": relative, "preview_sequence": sequence,
+                    "side": side,
+                    "file": relative,
+                    "preview_sequence": sequence,
                     "arrival_utc": datetime.now(UTC).isoformat(),
                     "elapsed_s": time.monotonic() - self.started,
                 }
@@ -122,12 +139,24 @@ class RecordingManager:
             if self.current["state"] == "recording" or (
                 self.current["state"] == "error" and "stopped_utc" not in self.current
             ):
-                self.current["state"] = "exporting"
-                self.current["stopped_utc"] = datetime.now(UTC).isoformat()
-                self.current["duration_s"] = time.monotonic() - self.started
-                self._save()
-                self.worker = threading.Thread(target=self._export, daemon=False)
-                self.worker.start()
+                previous = self.current
+                self.current = previous | {
+                    "state": "exporting",
+                    "stopped_utc": datetime.now(UTC).isoformat(),
+                    "duration_s": time.monotonic() - self.started,
+                }
+                try:
+                    self._save()
+                    worker = threading.Thread(target=self._export, daemon=False)
+                    worker.start()
+                except (OSError, RuntimeError):
+                    self.current = previous
+                    try:
+                        self._save()
+                    except OSError:
+                        LOGGER.error("Could not restore recording manifest; raw files retained")
+                    raise
+                self.worker = worker
             return dict(self.current)
 
     def _export(self) -> None:
@@ -156,10 +185,26 @@ class RecordingManager:
                 errors.append("FFmpeg unavailable; original frames are retained")
                 break
             command = [
-                "ffmpeg", "-hide_banner", "-loglevel", "error", "-n",
-                "-framerate", str(self.fps), "-i", str(directory / side / "frame-%06d.jpg"),
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(directory / f"{side}.mp4"),
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-n",
+                "-framerate",
+                str(self.fps),
+                "-i",
+                str(directory / side / "frame-%06d.jpg"),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(directory / f"{side}.mp4"),
             ]
             try:
                 result = subprocess.run(command, capture_output=True, timeout=300, check=False)
@@ -271,9 +316,10 @@ class RecordingManager:
     def close(self) -> None:
         """Finish an active recording during a normal server shutdown."""
         with self.lock:
-            if self.current and (self.current["state"] == "recording" or (
-                self.current["state"] == "error" and "stopped_utc" not in self.current
-            )):
+            if self.current and (
+                self.current["state"] == "recording"
+                or (self.current["state"] == "error" and "stopped_utc" not in self.current)
+            ):
                 self.stop()
         if self.worker:
             self.worker.join()

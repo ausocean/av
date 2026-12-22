@@ -38,8 +38,7 @@ service runs or the operator explicitly starts it.
 
 Use a unique archive and backup checkpoint for each deployment. Review current
 configuration before replacing these files; do not replace unrelated services.
-The initial checkpoint is `20261121T034039Z` on each Pi. Raw install and reboot
-evidence is in [the evidence directory](../results/trigger-autostart-20261121T034039Z/).
+The initial deployment used checkpoint `20261121T034039Z` on each Pi.
 
 Both Pis were rebooted and verified on 2026-11-21. Right boot ID is
 `46a28c36-0a53-4b93-83d6-745ae42d28d3`; final left boot ID is

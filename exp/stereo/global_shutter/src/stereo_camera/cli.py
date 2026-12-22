@@ -34,19 +34,29 @@ def main(argv: list[str] | None = None) -> int:
     diag.add_argument("--probe-timeout-s", type=int, help="Overall timeout per Pi")
     diag.add_argument("--output", type=Path, help="New JSON report; existing files are refused")
     preview = sub.add_parser("preview", help="Local side-by-side live focus page over SSH")
-    preview.add_argument("--offline", action="store_true",
-                         help="Review saved recordings without starting SSH or cameras")
+    preview.add_argument(
+        "--offline",
+        action="store_true",
+        help="Review saved recordings without starting SSH or cameras",
+    )
     preview.add_argument("--left-host", help="Left SSH alias")
     preview.add_argument("--right-host", help="Right SSH alias")
     preview.add_argument("--connect-timeout-s", type=int, help="SSH connection timeout")
     preview.add_argument("--probe-timeout-s", type=int, help=argparse.SUPPRESS)
     preview.add_argument("--port", type=int, default=8080, help="Loopback HTTP port (default 8080)")
     preview.add_argument("--width", type=int, default=1456, help="Even image width, 320–1456")
-    preview.add_argument("--external-trigger", action="store_true",
-                         help="Require trigger_mode=1; fixed gain/colour, emits no pulses")
+    preview.add_argument(
+        "--external-trigger",
+        action="store_true",
+        help="Require trigger_mode=1; fixed gain/colour, emits no pulses",
+    )
     preview.add_argument("--fps", type=int, default=10, help="Requested preview rate, 1–30")
-    preview.add_argument("--recording-dir", type=Path, default=Path("results/recordings"),
-                         help="Local recording directory (default results/recordings)")
+    preview.add_argument(
+        "--recording-dir",
+        type=Path,
+        default=Path("results/recordings"),
+        help="Local recording directory (default results/recordings)",
+    )
     capture = sub.add_parser(
         "trigger-capture", help="Bounded acquisition with existing trigger_mode=1; emits no pulses"
     )
@@ -69,8 +79,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         config = load_config(
-            args.config, left_host=args.left_host, right_host=args.right_host,
-            connect_timeout_s=args.connect_timeout_s, probe_timeout_s=args.probe_timeout_s,
+            args.config,
+            left_host=args.left_host,
+            right_host=args.right_host,
+            connect_timeout_s=args.connect_timeout_s,
+            probe_timeout_s=args.probe_timeout_s,
         )
         if args.command == "trigger-capture":
             if not 1 <= args.seconds <= 120:
@@ -88,13 +101,22 @@ def main(argv: list[str] | None = None) -> int:
             from stereo_camera.capture import capture_triggered_pair
 
             report = capture_triggered_pair(
-                config, args.output, args.seconds, args.width, args.height,
-                args.shutter_us, args.gain, args.red_gain, args.blue_gain,
+                config,
+                args.output,
+                args.seconds,
+                args.width,
+                args.height,
+                args.shutter_us,
+                args.gain,
+                args.red_gain,
+                args.blue_gain,
             )
             print(json.dumps(report, indent=2))
-            return 0 if all(
-                item["status"] == "COLLECTED" for item in report["cameras"].values()
-            ) else 1
+            return (
+                0
+                if all(item["status"] == "COLLECTED" for item in report["cameras"].values())
+                else 1
+            )
         if args.command == "preview":
             if not 1 <= args.port <= 65535:
                 raise ValueError("port must be between 1 and 65535")
@@ -104,8 +126,15 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("fps must be between 1 and 30")
             from stereo_camera.preview import serve_preview
 
-            serve_preview(config, args.port, args.width, args.fps, args.recording_dir,
-                          external_trigger=args.external_trigger, offline=args.offline)
+            serve_preview(
+                config,
+                args.port,
+                args.width,
+                args.fps,
+                args.recording_dir,
+                external_trigger=args.external_trigger,
+                offline=args.offline,
+            )
             return 0
         # Reserve the report before contacting hardware; mode x preserves old evidence.
         if args.output is not None:

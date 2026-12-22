@@ -59,13 +59,40 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(restarted.download(session["id"], "frames.zip"), path)
 
     @patch("stereo_camera.recording.shutil.which", return_value=None)
+    def test_stop_can_retry_after_manifest_or_worker_failure(self, which):
+        name = self.manager.start()["id"]
+        self.manager.append("left", b"jpeg", 1)
+        with patch.object(self.manager, "_save", side_effect=OSError("No space left")):
+            with self.assertRaisesRegex(OSError, "No space left"):
+                self.manager.stop()
+        self.assertEqual(self.manager.status()["current"]["state"], "recording")
+        self.assertIsNone(self.manager.worker)
+
+        with patch.object(
+            threading.Thread, "start", side_effect=RuntimeError("Cannot start thread")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Cannot start thread"):
+                self.manager.stop()
+        manifest = json.loads((self.root / name / "manifest.json").read_text())
+        self.assertEqual(manifest["state"], "recording")
+        self.assertNotIn("stopped_utc", manifest)
+
+        self.assertEqual(self.manager.stop()["state"], "exporting")
+        self.manager.close()
+        with zipfile.ZipFile(self.manager.download(name, "frames.zip")) as archive:
+            self.assertEqual(archive.read("left/frame-000001.jpg"), b"jpeg")
+
+    @patch("stereo_camera.recording.shutil.which", return_value=None)
     def test_concurrent_frames_and_new_session_preserve_previous_data(self, which):
         first = self.manager.start()["id"]
         with self.assertRaises(ValueError):
             self.manager.start()
-        workers = [threading.Thread(target=lambda side=side: [
-            self.manager.append(side, b"jpeg", i) for i in range(20)
-        ]) for side in ("left", "right")]
+        workers = [
+            threading.Thread(
+                target=lambda side=side: [self.manager.append(side, b"jpeg", i) for i in range(20)]
+            )
+            for side in ("left", "right")
+        ]
         for worker in workers:
             worker.start()
         for worker in workers:

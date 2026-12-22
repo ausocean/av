@@ -945,6 +945,11 @@ function resetView() {
 async function displayFrame(path, data, token) {
   const start = performance.now();
   const frame = await request(path, data);
+  if (generation !== token || page !== "sizing") return;
+  if (frame.waiting) {
+    $("#live-rate").textContent = "Waiting for new camera frames";
+    return;
+  }
   const left = await loadImage(frame.images.left);
   if (generation !== token || page !== "sizing") return;
   currentFrame = frame;
@@ -958,17 +963,20 @@ async function displayFrame(path, data, token) {
     ? ((performance.now() - start) / 1000).toFixed(2) + " s / update"
     : "Frozen";
   controls();
+  return frame.frame_id;
 }
 
 async function liveLoop() {
   const token = ++generation;
+  let frameId;
   live = true;
   notice("");
   controls();
   while (live && token === generation) {
+    const pending = displayFrame("live", { frame_id: frameId }, token);
+    livePending = pending;
     try {
-      livePending = displayFrame("live", {}, token);
-      await livePending;
+      frameId = (await pending) ?? frameId;
     } catch (e) {
       if (token === generation) {
         resetView();
@@ -976,7 +984,7 @@ async function liveLoop() {
       }
       return;
     } finally {
-      livePending = null;
+      if (livePending === pending) livePending = null;
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }

@@ -140,3 +140,21 @@ class SizingTests(unittest.TestCase):
         self.wizard.frame["created"] -= 60
         with self.assertRaisesRegex(ValueError, "over 15 seconds"):
             self.wizard.action("roi", selection)
+
+    def test_live_poll_waits_for_new_receipts_without_replacing_frame(self):
+        raw = dict.fromkeys(HOSTS, calibration.jpeg(self.image))
+        sources = {side: {"sha256": "fixture", "receiver_counter": 1} for side in HOSTS}
+        snapshot = (raw, {"sources": sources, "association": ""})
+        next_sources = sources | {"right": sources["right"] | {"receiver_counter": 2}}
+        next_snapshot = (raw, {"sources": next_sources, "association": ""})
+        with patch.object(
+            self.wizard, "_snapshot", side_effect=[snapshot, snapshot, snapshot, next_snapshot]
+        ):
+            frame = self.wizard.action("live", {})
+            current = self.wizard.frame
+            poll = {"frame_id": frame["frame_id"]}
+            self.assertEqual(self.wizard.action("live", poll), {"waiting": True})
+            self.assertIs(self.wizard.frame, current)
+            self.assertEqual(self.wizard.action("live", {})["frame_id"], frame["frame_id"])
+            next_frame = self.wizard.action("live", poll)
+            self.assertNotEqual(next_frame["frame_id"], frame["frame_id"])

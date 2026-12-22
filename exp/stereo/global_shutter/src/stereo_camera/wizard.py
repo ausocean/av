@@ -457,7 +457,9 @@ class CalibrationWizard:
             )
             if normalize:
                 left, right, _ = geometry.align_corner_order(
-                    left, right, self.session["settings"]["board_columns"],
+                    left,
+                    right,
+                    self.session["settings"]["board_columns"],
                     flip_right=record.get("flip_right_origin", False),
                 )
             output.append((left, right))
@@ -509,7 +511,8 @@ class CalibrationWizard:
                             strict=True,
                         )
                         if geometry.align_corner_order(
-                            *corners, self.session["settings"]["board_columns"],
+                            *corners,
+                            self.session["settings"]["board_columns"],
                             flip_right=p.get("flip_right_origin", False),
                         )[2]
                     ],
@@ -620,18 +623,23 @@ class CalibrationWizard:
         self.tracker = None
         return self._process(raw, metadata)
 
-    def _live(self):
+    def _live(self, data):
         self._require_session()
         if self.model is None:
             raise ValueError("Fit or reload a calibration first")
         raw, metadata = self._snapshot()
-        hashes = [metadata["sources"][s]["sha256"] for s in ("left", "right")]
         if (
             self.frame
             and "recording_id" not in self.frame["source"]
-            and hashes == self.frame["hashes"]
+            and all(
+                source["receiver_counter"]
+                == self.frame["source"]["sources"][side]["receiver_counter"]
+                for side, source in metadata["sources"].items()
+            )
         ):
-            raise ValueError("No new camera frames; previous measurements are stale")
+            if data.get("frame_id") == self.frame["id"]:
+                return {"waiting": True}
+            return self._frame_response(self.frame)
         return self._process(raw, metadata)
 
     def _process(self, raw, metadata):
@@ -649,7 +657,6 @@ class CalibrationWizard:
             "projections": projections,
             "disparity": disparity,
             "colored": colored,
-            "hashes": [metadata["sources"][s]["sha256"] for s in ("left", "right")],
             "created": time.monotonic(),
         }
         tracking = {"state": "off"}
@@ -672,19 +679,23 @@ class CalibrationWizard:
         # One live request can be in flight when the operator freezes the displayed view.
         self.previous_frame = self.frame if "recording_id" not in metadata else None
         self.frame = frame
+        return self._frame_response(frame)
+
+    def _frame_response(self, frame):
+        left, right = frame["views"]
         return {
             "frame_id": frame["id"],
-            "width": views[0].shape[1],
-            "height": views[0].shape[0],
+            "width": left.shape[1],
+            "height": left.shape[0],
             "images": {
-                "left": image_data(views[0]),
-                "right": image_data(views[1]),
-                "disparity": image_data(colored),
+                "left": image_data(left),
+                "right": image_data(right),
+                "disparity": image_data(frame["colored"]),
             },
-            "tracking": tracking,
-            "source": metadata,
+            "tracking": frame["tracking"],
+            "source": frame["source"],
             "calibration_status": self.session["calibration"]["validation"]["status"],
-            "warning": metadata["association"],
+            "warning": frame["source"]["association"],
         }
 
     def _frame(self, data, *, allow_previous=False):
@@ -802,12 +813,16 @@ class CalibrationWizard:
         name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
         job = {"state": "idle", "stage": "Review saved calibration pairs", "percent": 0}
         session = {
-            key: source[key] for key in (
-                "settings", "pairs", "attempts", "image_size", "acquisition", "coverage"
-            )
+            key: source[key]
+            for key in ("settings", "pairs", "attempts", "image_size", "acquisition", "coverage")
         }
         session.update(
-            id=name, created_utc=utc(), job=job, files=[], trials=[], d3_status="BLOCKED",
+            id=name,
+            created_utc=utc(),
+            job=job,
+            files=[],
+            trials=[],
+            d3_status="BLOCKED",
             excluded_pairs=excluded,
             capture_edits=source.get("capture_edits", []),
             split_policy={"selection": "Retained roles from the original split", "minimum": 3},
@@ -904,10 +919,12 @@ class CalibrationWizard:
             if action == "recorded":
                 return self._recorded(data)
             if action == "live":
-                return self._live()
+                return self._live(data)
             if action == "stop-tracking":
-                if data.get("frame_id"):
-                    frame = self._frame(data, allow_previous=True)
+                frame = (
+                    self._frame(data, allow_previous=True) if data.get("frame_id") else self.frame
+                )
+                if frame is not None:
                     frame["tracking"] = {"state": "off"}
                 self.tracker = None
                 return {"state": "off"}
@@ -937,7 +954,9 @@ class CalibrationWizard:
                 self.tracker = None
                 if tracking:
                     self.tracker = {
-                        "image": frame["views"][0], "roi": roi, "updated": time.monotonic()
+                        "image": frame["views"][0],
+                        "roi": roi,
+                        "updated": time.monotonic(),
                     }
                 result = {"state": "tracking" if tracking else "frozen", "roi": roi}
                 try:

@@ -1,5 +1,6 @@
 """Native capture metadata and incomplete-evidence validation."""
 
+import json
 import subprocess
 import tempfile
 import unittest
@@ -30,9 +31,7 @@ class MetadataTests(unittest.TestCase):
             if "input" in kwargs:
                 return subprocess.CompletedProcess(command, 0, "/tmp/ausocean-capture.test", "")
             kwargs["stdout"].write(b"\xff\xd8frame\xff\xd9")
-            kwargs["stderr"].write(
-                b'INFO\n[{"SensorTimestamp":100},{"SensorTimestamp":200}]'
-            )
+            kwargs["stderr"].write(b'INFO\n[{"SensorTimestamp":100},{"SensorTimestamp":200}]')
             return subprocess.CompletedProcess(command, 124)
 
         run.side_effect = native
@@ -46,6 +45,29 @@ class MetadataTests(unittest.TestCase):
                 self.assertEqual(camera["status"], "ERROR")
                 self.assertEqual(camera["frames"], 1)
                 self.assertEqual(camera["metadata_records"], 2)
+
+    @patch("stereo_camera.capture.subprocess.run")
+    def test_empty_capture_fails_even_when_other_camera_collects(self, run):
+        def native(command, **kwargs):
+            if "input" in kwargs:
+                return subprocess.CompletedProcess(command, 0, "/tmp/ausocean-capture.test", "")
+            if "pi-left" in command:
+                kwargs["stdout"].write(b"\xff\xd8frame\xff\xd9")
+                kwargs["stderr"].write(b'[{"SensorTimestamp":100}]')
+            return subprocess.CompletedProcess(command, 124)
+
+        run.side_effect = native
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "new-run"
+            self.assertEqual(
+                main(["trigger-capture", "--output", str(output), "--seconds", "1"]), 1
+            )
+            report = json.loads((output / "report.json").read_text())
+            self.assertEqual(report["cameras"]["left"]["status"], "COLLECTED")
+            right = report["cameras"]["right"]
+            self.assertEqual(right["status"], "ERROR")
+            self.assertEqual(right["frames"], 0)
+            self.assertIn("No complete camera frames", right["error"])
 
     @patch("stereo_camera.capture.subprocess.run")
     def test_existing_evidence_directory_is_refused_before_ssh(self, run):

@@ -20,8 +20,15 @@ def probe_camera(host: str, config: dict[str, Any]) -> dict[str, Any]:
         Diagnostic evidence. A successful SSH session is not a hardware acceptance pass.
     """
     command = [
-        "ssh", "-T", "-o", "BatchMode=yes", "-o",
-        f"ConnectTimeout={config['connect_timeout_s']}", host, "sh", "-s",
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        f"ConnectTimeout={config['connect_timeout_s']}",
+        host,
+        "sh",
+        "-s",
     ]
     LOGGER.info("Inspecting camera host %s", host)
     result: dict[str, Any] = {
@@ -50,8 +57,11 @@ def probe_camera(host: str, config: dict[str, Any]) -> dict[str, Any]:
             return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
 
         result.update(
-            status="ERROR", returncode=None, stdout=decode(exc.stdout),
-            stderr=decode(exc.stderr), error="SSH diagnostic probe timed out",
+            status="ERROR",
+            returncode=None,
+            stdout=decode(exc.stdout),
+            stderr=decode(exc.stderr),
+            error="SSH diagnostic probe timed out",
         )
     except OSError as exc:
         result.update(status="ERROR", returncode=None, stdout="", stderr="", error=str(exc))

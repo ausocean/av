@@ -35,14 +35,17 @@ server binds to [127.0.0.1:8080](http://127.0.0.1:8080). Stop it with Ctrl+C
 before another application takes ownership of either camera.
 
 ```bash
-.venv/bin/python -m stereo_camera.cli preview --external-trigger --fps 30
+env PYTHONPATH=src .venv/bin/python -m stereo_camera.cli preview --port 8080 --external-trigger --fps 30
 ```
+
+`PYTHONPATH=src` loads this checkout even if the virtual environment has
+`stereo_camera` installed from another checkout.
 
 The live task requires both sensors in trigger mode 1 and the approved trigger
 source running. It uses a 6,000 µs shutter, analogue gain 1 and colour gains
 2.4/2.2. With a rig already configured in mode 0, omit `--external-trigger` for
-automatic exposure and white balance. See the [boot services](deployment/README.md)
-and [external-trigger procedures](docs/external-trigger-test.md).
+automatic exposure and white balance.
+See [boot-time trigger setup and operation](deployment/README.md).
 
 Use **Stereo offline sizing** or add `--offline` to serve existing sessions
 without opening SSH camera streams. `--port` selects the loopback port.
@@ -82,8 +85,8 @@ from the same launch environment.
 The acquisition workers rotate images by 180°. Profiles store acquisition
 settings, including orientation, and live loading checks them against the
 current preview. Keep distinct calibrations for distinct optical configurations
-and media. Wet fits approximate refraction with a pinhole model. See
-[calibration design notes](docs/underwater-calibration-design.md).
+and media. Wet fits approximate refraction with a pinhole model. Check a known
+length at the intended working distance before relying on wet measurements.
 
 - `results/calibration/<id>/` holds the session index, raw capture attempts,
   fit directories, and saved measurement views. An editable review copy keeps
@@ -99,8 +102,8 @@ and media. Wet fits approximate refraction with a pinhole model. See
   evidence remains in its original session and evidence ZIPs.
 
 Receiver counters, file indices and arrival logs describe transport and storage.
-The D3 trigger-event association and physical acceptance status are tracked in
-the [validation log](docs/validation-status.md).
+D3 trigger-event association remains unverified. Use a shared hardware event
+reference to establish which exposures belong to each trigger.
 
 ## Tests
 
