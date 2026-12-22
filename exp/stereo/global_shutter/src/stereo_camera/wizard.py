@@ -155,6 +155,10 @@ class CalibrationWizard:
     def _snapshot(self):
         if self.offline:
             raise ValueError("Offline review has no camera streams")
+        # TODO(D3): In external-trigger mode, pair frames by shared hardware trigger ID
+        # instead of taking each stream's latest frame independently. Retest with a
+        # moving checkerboard over 100 counted pulses. Check for missing, duplicate
+        # or mismatched pairs and measure vertical corner errors (see pair 0035).
         raw, source = {}, {}
         for side, stream in self.streams.items():
             with stream.condition:
