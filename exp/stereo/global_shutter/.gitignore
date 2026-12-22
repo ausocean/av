@@ -8,8 +8,9 @@ build/
 dist/
 data/
 results/
+/config/
+/docs/
+/examples/
 .coverage
 /handover/
-/docs/stereoscopic_stage_1.docx.txt
 /AGENTS.md
-/docs/AusOcean_Stereo_Camera_Agent_Prompt.md

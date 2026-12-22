@@ -48,7 +48,9 @@ class SetupTests(unittest.TestCase):
         for external in (False, True):
             wizard = CalibrationWizard({}, Path("unused"), {"external_trigger": external})
             wizard.session = {"attempts": [], "pairs": []}
-            with patch.object(wizard, "_snapshot", side_effect=ValueError("snapshot reached")) as snapshot:
+            with patch.object(
+                wizard, "_snapshot", side_effect=ValueError("snapshot reached")
+            ) as snapshot:
                 expected = "snapshot reached" if external else "Confirm target and rig"
                 with self.assertRaisesRegex(ValueError, expected):
                     wizard._capture({"role": "training"})
@@ -141,8 +143,11 @@ class GeometryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             wizard = CalibrationWizard(streams, Path(directory), {"external_trigger": True})
             wizard.action("new", {"settings": {}})
-            with patch.object(wizard, "_snapshot", wraps=wizard._snapshot) as snapshot, \
-                    patch.object(geometry, "detect", side_effect=list(corners) * 2 + [ValueError("missing board"), corners[1]]):
+            detections = list(corners) * 2 + [ValueError("missing board"), corners[1]]
+            with (
+                patch.object(wizard, "_snapshot", wraps=wizard._snapshot) as snapshot,
+                patch.object(geometry, "detect", side_effect=detections),
+            ):
                 saved = wizard.action("inspect", {"auto_save": True, "role": "heldout"})
                 duplicate = wizard.action("inspect", {"auto_save": True, "role": "heldout"})
                 missing = wizard.action("inspect", {"auto_save": True, "role": "training"})
@@ -363,7 +368,8 @@ class GeometryTests(unittest.TestCase):
             restored.action("load", {"id": session_id})
             self.assertIsNotNone(restored.model)
             self.assertEqual(
-                restored.session["calibration"]["heldout_ids"], wizard.session["calibration"]["heldout_ids"]
+                restored.session["calibration"]["heldout_ids"],
+                wizard.session["calibration"]["heldout_ids"],
             )
             review = CalibrationWizard(streams, Path(directory), {"fixture": "SYNTHETIC"})
             original_index = (wizard.directory / "session.json").read_bytes()
@@ -379,10 +385,14 @@ class GeometryTests(unittest.TestCase):
             overlays = review.directory / "review-overlays" / heldout[0]
             self.assertEqual(review.capture_preview(copy_id, heldout[0], "right"),
                              (overlays / "right.jpg").read_bytes())
-            review.action("reverse-origin", {"session_id": copy_id, "id": heldout[0], "flipped": True})
+            review.action(
+                "reverse-origin", {"session_id": copy_id, "id": heldout[0], "flipped": True}
+            )
             self.assertEqual(review.capture_preview(copy_id, heldout[0], "right"),
                              (overlays / "right-reversed.jpg").read_bytes())
-            review.action("reverse-origin", {"session_id": copy_id, "id": heldout[0], "flipped": False})
+            review.action(
+                "reverse-origin", {"session_id": copy_id, "id": heldout[0], "flipped": False}
+            )
             review.action("edit-captures", {"ids": [heldout[0]]})
             with self.assertRaisesRegex(ValueError, "three original held-out"):
                 review.action("fit", {})
@@ -393,7 +403,9 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(review.session["split_frozen"], wizard.session["split_frozen"])
             self.assertEqual(review.session["calibration"]["heldout_ids"], heldout)
             self.assertEqual(review.session["calibration"]["validation"]["status"], "NOT TESTED")
-            self.assertEqual(review.session["calibration"]["validation"]["threshold_status"], "PASS")
+            self.assertEqual(
+                review.session["calibration"]["validation"]["threshold_status"], "PASS"
+            )
             self.assertEqual((wizard.directory / "session.json").read_bytes(), original_index)
             for traversal in ("../../outside.json", "/etc/passwd"):
                 with self.assertRaises(ValueError):

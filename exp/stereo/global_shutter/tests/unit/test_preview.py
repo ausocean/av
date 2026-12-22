@@ -85,8 +85,10 @@ class TriggerPreviewTests(unittest.TestCase):
 
     def test_retry_delay_is_bounded_and_spawn_failures_are_retried(self):
         stream = CameraStream("pi-left", load_config(), 1456, 30, True)
-        with patch("stereo_camera.preview.subprocess.Popen", side_effect=OSError("no ssh")) as spawn, \
-                patch.object(stream.stopping, "wait", side_effect=[False] * 7 + [True]) as wait:
+        with (
+            patch("stereo_camera.preview.subprocess.Popen", side_effect=OSError("no ssh")) as spawn,
+            patch.object(stream.stopping, "wait", side_effect=[False] * 7 + [True]) as wait,
+        ):
             stream._run()
         self.assertEqual(spawn.call_count, 8)
         self.assertEqual([c.args[0] for c in wait.call_args_list], [1, 2, 4, 8, 16, 30, 30, 30])

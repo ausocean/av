@@ -2,7 +2,7 @@
 
 import logging
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Any
 
@@ -26,7 +26,7 @@ def probe_camera(host: str, config: dict[str, Any]) -> dict[str, Any]:
     LOGGER.info("Inspecting camera host %s", host)
     result: dict[str, Any] = {
         "host": host,
-        "started_utc": datetime.now(timezone.utc).isoformat(),
+        "started_utc": datetime.now(UTC).isoformat(),
         "command": command,
     }
     try:
@@ -55,7 +55,7 @@ def probe_camera(host: str, config: dict[str, Any]) -> dict[str, Any]:
         )
     except OSError as exc:
         result.update(status="ERROR", returncode=None, stdout="", stderr="", error=str(exc))
-    result["finished_utc"] = datetime.now(timezone.utc).isoformat()
+    result["finished_utc"] = datetime.now(UTC).isoformat()
     if result["status"] == "ERROR":
         LOGGER.error("Diagnostics failed for %s: %s", host, result.get("error", result["stderr"]))
     return result

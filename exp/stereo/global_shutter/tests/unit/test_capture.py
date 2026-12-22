@@ -1,6 +1,5 @@
 """Native capture metadata and incomplete-evidence validation."""
 
-import json
 import subprocess
 import tempfile
 import unittest

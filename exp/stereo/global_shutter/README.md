@@ -35,7 +35,7 @@ server binds to [127.0.0.1:8080](http://127.0.0.1:8080). Stop it with Ctrl+C
 before another application takes ownership of either camera.
 
 ```bash
-.venv/bin/python -m stereo_camera.cli --config config/example.json preview --external-trigger --fps 30
+.venv/bin/python -m stereo_camera.cli preview --external-trigger --fps 30
 ```
 
 The live task requires both sensors in trigger mode 1 and the approved trigger
@@ -52,7 +52,7 @@ Configuration order is built-in defaults, JSON config, then CLI overrides.
 ### Diagnostics
 
 ```bash
-.venv/bin/python -m stereo_camera.cli --config config/example.json diagnostics --output diagnostics-01.json
+.venv/bin/python -m stereo_camera.cli diagnostics --output diagnostics-01.json
 ```
 
 The output path must be new. Exit status 0 means both SSH probes completed, 1
@@ -72,12 +72,12 @@ from the same launch environment.
 
 ## Code and data
 
-| Component | Responsibility |
-|---|---|
-| `src/stereo_camera/preview.py` | Shared MJPEG workers, SSH recovery and local HTTP server |
-| `src/stereo_camera/wizard.html`, `workspace.css`, `workspace.js` | Guided setup and the sizing workspace |
-| `src/stereo_camera/wizard.py`, `calibration.py` | Session state, camera geometry, held-out validation and ROI processing |
-| `src/stereo_camera/recording.py` | Original JPEGs, receipt logs and MP4/ZIP export |
+| Component                                                        | Responsibility                                                         |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `src/stereo_camera/preview.py`                                   | Shared MJPEG workers, SSH recovery and local HTTP server               |
+| `src/stereo_camera/wizard.html`, `workspace.css`, `workspace.js` | Guided setup and the sizing workspace                                  |
+| `src/stereo_camera/wizard.py`, `calibration.py`                  | Session state, camera geometry, held-out validation and ROI processing |
+| `src/stereo_camera/recording.py`                                 | Original JPEGs, receipt logs and MP4/ZIP export                        |
 
 The acquisition workers rotate images by 180°. Profiles store acquisition
 settings, including orientation, and live loading checks them against the

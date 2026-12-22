@@ -9,6 +9,7 @@ import logging
 import shlex
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -104,10 +105,11 @@ def capture_triggered_pair(
                 "--awbgains", f"{red_gain},{blue_gain}", "--flush", "--output", "-",
                 "--metadata", "/dev/stderr", "--metadata-format", "json",
             ])
+            pipeline_path = shlex.quote(remote_dir + "/pipeline.json")
             command = ssh + [
                 'test "$(cat /sys/module/imx296/parameters/trigger_mode)" = 1 || '
                 '{ echo "ERROR: external trigger_mode=1 required" >&2; exit 3; }; '
-                f"cd /tmp && LIBCAMERA_RPI_CONFIG_FILE={shlex.quote(remote_dir + '/pipeline.json')} "
+                f"cd /tmp && LIBCAMERA_RPI_CONFIG_FILE={pipeline_path} "
                 f"exec {camera}"
             ]
             result["command"] = command
@@ -132,7 +134,7 @@ def capture_triggered_pair(
             (directory / "metadata.json").write_text(json.dumps(metadata, indent=2))
             result["metadata_records"] = len(metadata)
             stamps = [record["SensorTimestamp"] for record in metadata]
-            monotonic = all(b > a for a, b in zip(stamps, stamps[1:]))
+            monotonic = all(current > previous for previous, current in pairwise(stamps))
             result["sensor_timestamps_strictly_increasing"] = monotonic
             result["status"] = "COLLECTED" if (
                 completed.returncode in (0, 124) and not buffer
