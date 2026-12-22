@@ -179,26 +179,33 @@ def coverage(descriptors):
     ]
 
 
-def align_corner_order(left, right, columns):
+def align_corner_order(left, right, columns, *, flip_right=False):
     """Resolve a 180-degree board-index ambiguity for this near-parallel rig.
 
     Compare image-space row and column directions, not fitted validation error.
     Raw detections remain unchanged. This assumes both cameras view the same
-    board face with less than 90 degrees of relative image rotation.
+    board face with less than 90 degrees of relative image rotation. A manual
+    flip selects the opposite right origin from the automatic result.
     """
     _, np = vision()
     left, right = np.asarray(left), np.asarray(right)
     scores = [float(np.dot((left[index] - left[0]).ravel(),
                            (right[index] - right[0]).ravel()))
               for index in (columns - 1, len(left) - columns)]
-    reverse = all(score < 0 for score in scores)
+    reverse = all(score < 0 for score in scores) != flip_right
     return left, right[::-1].copy() if reverse else right, reverse
 
 
-def fit_stereo(pairs, setup, size):
+def fit_stereo(pairs, setup, size, *, flip_right_origins=None):
     """Fit training data only. Nominal baseline is a check, never forced scale."""
     cv, np = vision()
-    aligned = [align_corner_order(*pair, setup["board_columns"]) for pair in pairs]
+    if flip_right_origins is None:
+        pairs = list(pairs)
+        flip_right_origins = [False] * len(pairs)
+    aligned = [
+        align_corner_order(*pair, setup["board_columns"], flip_right=flip)
+        for pair, flip in zip(pairs, flip_right_origins, strict=True)
+    ]
     pairs = [(left, right) for left, right, _ in aligned]
     objects = [object_points(setup) for _ in pairs]
     left = [np.float32(p[0]) for p in pairs]

@@ -312,10 +312,22 @@ Do not repeatedly create new agents or disclose passphrases/private keys.
 ### Review captures and automatic validation split
 
 In Capture, open **Review and delete captured pairs** to pause automatic saving
-and browse both original camera images. Select individual pairs, all retained
-pairs, or the last 50. **Delete selected from calibration** preserves raw evidence
-and supports **Restore selected**. Review before fitting; frozen splits are locked.
-These controls work on existing captures without recapture.
+and see the rainbow corner overlays on saved pairs. The yellow **ORIGIN** labels
+should mark the same physical corner. **Reverse origin corner** flips the right
+corner order for that pair. Press it again to return to automatic alignment.
+The original images are linked below each view.
+
+Select individual pairs, all retained pairs, or the last 50. **Delete selected
+from calibration** excludes them from fitting and preserves raw evidence.
+**Restore selected** brings them back. Fitting locks the split.
+
+To edit pairs from a completed calibration, load it and select **Capture →
+Review and delete captured pairs → Create editable copy**. The copy uses the
+same saved images and keeps the original training and held-out assignments.
+The annotated JPEGs are also saved in the copy's `review-overlays/` folder,
+including both right-origin choices. The original fit remains available. A fit
+from the copy reports the rectification threshold on the previously evaluated
+held-out pairs.
 
 **Generate calibration** randomly reserves 10% of retained pairs, rounded up with
 a minimum of three, before fitting starts. The remaining pairs must meet the

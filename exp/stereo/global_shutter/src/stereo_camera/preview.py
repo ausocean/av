@@ -360,6 +360,16 @@ def serve_preview(
                     self._send(json.dumps(result, allow_nan=False).encode(), "application/json")
                 except (ValueError, OSError) as exc:
                     self._send(json.dumps({"error": str(exc)}).encode(), "application/json", 409)
+            elif path.startswith("/wizard/capture-preview/"):
+                try:
+                    parts = unquote(path).split("/")
+                    if len(parts) != 6:
+                        raise ValueError("Invalid capture preview URL")
+                    preview = wizard.capture_preview(*parts[3:])
+                except (ValueError, OSError, KeyError) as exc:
+                    self.send_error(404, str(exc))
+                else:
+                    self._send(preview, "image/jpeg")
             elif path.startswith("/wizard/file/"):
                 try:
                     parts = unquote(path).split("/", 4)

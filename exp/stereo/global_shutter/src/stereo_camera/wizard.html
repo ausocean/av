@@ -126,43 +126,50 @@
             </form>
           </section>
           <section data-page="1" hidden>
-            <h2>Capture checkerboard poses</h2>
-            <p>Move the board between shots: left/right, high/low, near/far, tilted and rolled. <span id="capture-motion-guidance">Hold it still before capture.</span> Yellow ORIGIN labels must mark the same physical corner.</p>
-            <div class="views">
-              <div class="view">
-                <div class="caption">Left · corner detection</div>
-                <img hidden id="board-left" alt="Left checkerboard detection">
+            <div id="live-capture">
+              <h2>Capture checkerboard poses</h2>
+              <p>Move the board between shots: left/right, high/low, near/far, tilted and rolled. <span id="capture-motion-guidance">Hold it still before capture.</span> Yellow ORIGIN labels must mark the same physical corner.</p>
+              <div class="views">
+                <div class="view">
+                  <div class="caption">Left · corner detection</div>
+                  <img hidden id="board-left" alt="Left checkerboard detection">
+                </div>
+                <div class="view">
+                  <div class="caption">Right · corner detection</div>
+                  <img hidden id="board-right" alt="Right checkerboard detection">
+                </div>
               </div>
-              <div class="view">
-                <div class="caption">Right · corner detection</div>
-                <img hidden id="board-right" alt="Right checkerboard detection">
+              <div class="actions">
+                <button id="inspect">Check board corners</button>
+                <label class="check"><input id="auto-inspect" type="checkbox">Refresh detections</label>
+                <label class="check"><input id="auto-save" type="checkbox">Save every detected pair</label><span id="detection" class="muted">Place the full board in both views</span>
               </div>
+              <div class="actions"><input id="capture-role" type="hidden" value="training">
+                <label class="inline">Tape distance (mm)<input id="capture-distance" type="number" min="1" max="100000" step="any" placeholder="Optional"></label>
+                <label class="check" id="stationary-confirmation"><input id="stationary" type="checkbox">Board and rig are stationary.</label>
+                <button class="primary" id="capture">Capture this pose</button>
+                <button data-go="0">Back</button>
+                <button data-go="2">Next →</button>
+              </div>
+              <details>
+                <summary>Automatic capture &amp; coverage</summary>
+                <p>When enabled, automatic saving checks roughly every two seconds and saves the exact pair with detected corners. Turn off “Save every detected pair” to pause saving. Fitting reserves 10% for validation, with a minimum of three pairs. Repeated frames are skipped; the session limit is 150 captures. Bars describe saved training samples in the less-covered camera. Size is an apparent-distance proxy; tilt is projective skew, not measured degrees. Tape distances are optional operator evidence. Coverage is guidance, not an acceptance test or automatic rejection rule.</p></details>
             </div>
-            <div class="actions">
-              <button id="inspect">Check board corners</button>
-              <label class="check"><input id="auto-inspect" type="checkbox">Refresh detections</label>
-              <label class="check"><input id="auto-save" type="checkbox">Save every detected pair</label><span id="detection" class="muted">Place the full board in both views</span>
+            <div id="saved-capture-heading" hidden>
+              <h2>Review saved checkerboards</h2>
+              <button data-go="2">Calibrate &amp; validate</button>
             </div>
-            <div class="actions"><input id="capture-role" type="hidden" value="training">
-              <label class="inline">Tape distance (mm)<input id="capture-distance" type="number" min="1" max="100000" step="any" placeholder="Optional"></label>
-              <label class="check" id="stationary-confirmation"><input id="stationary" type="checkbox">Board and rig are stationary.</label>
-              <button class="primary" id="capture">Capture this pose</button>
-              <button data-go="0">Back</button>
-              <button data-go="2">Next →</button>
-            </div>
-            <details>
-              <summary>Automatic capture &amp; coverage</summary>
-              <p>When enabled, automatic saving checks roughly every two seconds and saves the exact pair with detected corners. Turn off “Save every detected pair” to pause saving. Fitting reserves 10% for validation, with a minimum of three pairs. Repeated frames are skipped; the session limit is 150 captures. Bars describe saved training samples in the less-covered camera. Size is an apparent-distance proxy; tilt is projective skew, not measured degrees. Tape distances are optional operator evidence. Coverage is guidance, not an acceptance test or automatic rejection rule.</p></details>
             <details id="gallery-panel">
               <summary>Review and delete captured pairs</summary>
-              <p>Delete removes selected pairs from calibration; raw images remain available and can be restored. Review before fitting. Opening this gallery pauses automatic saving.</p>
+              <p>Check that the yellow ORIGIN labels mark the same physical corner. Reverse the right origin if they differ. Deleted pairs can be restored. Opening this gallery pauses automatic saving.</p>
               <div class="actions">
+                <button id="review-copy" hidden>Create editable copy</button>
                 <button id="select-all">Select all retained</button>
                 <button id="select-last">Select last 50 retained</button>
                 <button id="delete-selected">Delete selected from calibration</button>
                 <button id="restore-selected">Restore selected</button><span id="gallery-count"></span>
               </div>
-              <div id="capture-gallery" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:650px;overflow:auto">
+              <div id="capture-gallery">
               </div></details>
             <details>
               <summary>Capture attempts (including failures)</summary>
@@ -171,7 +178,7 @@
           </section>
           <section data-page="2" hidden>
             <h2>Calibrate &amp; validate</h2>
-            <p>A random 10% of retained pairs (rounded up, minimum three) is reserved before fitting. The remaining training set estimates intrinsics and stereo pose. Reserved images are used only to test rectification. Calibration parameters and maps are saved and reloaded before the held-out test. Raw files and failed attempts are retained.</p>
+            <p id="split-description">A random 10% of retained pairs (rounded up, minimum three) is reserved before fitting. The remaining training set estimates intrinsics and stereo pose. Reserved images are used only to test rectification. Calibration parameters and maps are saved and reloaded before the held-out test. Raw files and failed attempts are retained.</p>
             <div class="actions">
               <button class="primary" id="fit">Generate calibration</button>
               <button id="reprocess">Reprocess saved captures</button>

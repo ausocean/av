@@ -3,6 +3,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 let step = 0, statusData = null, busy = false, inspectionBusy = false, live = false, livePending = null, currentFrame = null, trialFrame = null;
 let points = { left: [], right: [] }, viewImages = {}, drag = null, currentROI = null;
 const setup = $('#setup'), message = $('#message');
+const splitDescription = $('#split-description').textContent;
 
 function notice(text, error = false) {
   message.textContent = text;
@@ -60,7 +61,8 @@ function go(index) {
   $('#coverage').hidden = index !== 1 && index !== 2;
   $('#review-calibration').hidden = index === 2;
   $('#auto-inspect').checked = index === 1 && !statusData?.offline &&
-    !statusData?.session?.fit_directory && !$('#gallery-panel').open;
+    !statusData?.session?.fit_directory && !statusData?.session?.review_source &&
+    !$('#gallery-panel').open;
   if (index !== 1)
     $('#auto-save').checked = false;
   for (const side of sides) {
@@ -121,12 +123,20 @@ async function openSession(id) {
     if (statusData.calibration_loaded)
       finish();
     else
-      go(statusData.session.split_frozen ? 2 : 1);
+      openCaptureSession();
   }
   catch (e) {
     notice(e.message, true);
   }
 }
+
+function openCaptureSession() {
+  const session = statusData.session;
+  if (session.review_source && !session.split_frozen)
+    $('#gallery-panel').open = true;
+  go(session.split_frozen ? 2 : 1);
+}
+
 $('#load-session').onclick = () => openSession($('#sessions').value);
 let report;
 $('#import').onclick = () => {
@@ -297,7 +307,7 @@ function renderStatus(data) {
   const selected = changed ? s?.id : choices.value;
   choices.replaceChildren(new Option('Saved calibrations…', ''));
   for (const item of data.sessions) {
-    const state = item.fitted ? item.validation : 'unfinished';
+    const state = item.review_copy ? 'review copy' : item.fitted ? item.validation : 'unfinished';
     choices.add(new Option([item.medium, item.id, item.size?.join('×'), state].filter(Boolean).join(' · '), item.id));
   }
   choices.value = selected || '';
@@ -307,15 +317,22 @@ function renderStatus(data) {
   const goal = s?.settings.training_goal || 20;
   const required = Math.max(goal + 3, Math.ceil(goal / 0.9));
   const reserved = Math.max(3, Math.ceil((s?.pairs.length || 0) * 0.1));
-  $('#count-label').textContent = s?.split_frozen ? 'Training' : 'Retained';
+  const reviewCopy = !!s?.review_source;
+  $('#live-capture').hidden = reviewCopy;
+  $('#saved-capture-heading').hidden = !reviewCopy;
+  $('#capture-gallery').classList.toggle('review-copy', reviewCopy);
+  const assigned = !!s?.split_frozen || reviewCopy;
+  $('#count-label').textContent = assigned ? 'Training' : 'Retained';
   $('#medium-note').hidden = !s;
-  if (s)
+  if (s) {
+    const validation = s.calibration?.validation;
     $('#medium-note').textContent = (s.settings.medium === 'air' ? 'Air calibration only. Use a separate wet fit underwater.' : 'Wet fit · exploratory. Check against a known length at working distance.') +
       (s.imported ? ' Imported for sizing. No local validation set.' : '') +
-      (s.calibration?.validation.status === 'FAIL' ? ' Held-out check FAILED. Sizes unreliable.' : '');
+      ((validation?.threshold_status || validation?.status) === 'FAIL' ? ' Held-out check FAILED. Sizes unreliable.' : '');
+  }
   $('#session-name').textContent = s ? s.id : 'No session loaded';
-  $('#training-count').textContent = `${s?.split_frozen ? c.training : s?.pairs.length || 0} / ${s?.split_frozen ? goal : required}`;
-  $('#heldout-count').textContent = s?.split_frozen ? `${c?.heldout || 0} reserved` : `${reserved} random at fit`;
+  $('#training-count').textContent = `${assigned ? c.training : s?.pairs.length || 0} / ${assigned ? goal : required}`;
+  $('#heldout-count').textContent = assigned ? `${c?.heldout || 0} reserved` : `${reserved} random at fit`;
   const bars = $('#coverage-bars');
   bars.replaceChildren();
   for (const bar of c?.bars || []) {
@@ -338,16 +355,22 @@ function renderStatus(data) {
   $('#fit-progress').value = data.job.percent;
   $('#fit-stage').textContent = data.job.stage;
   const frozen = s?.split_frozen || s?.fit_directory;
-  $('#capture').disabled = $('#auto-save').disabled = !s || !!frozen || running || data.offline;
-  if (frozen)
+  const canFit = reviewCopy ? c.training >= goal && c.heldout >= 3 : (s?.pairs.length || 0) >= required;
+  $('#capture').disabled = $('#auto-save').disabled = !s || !!frozen || reviewCopy || running || data.offline;
+  if (frozen || reviewCopy)
     $('#auto-save').checked = false;
   $('#reprocess').disabled = !loaded || !s?.split_frozen;
-  $('#fit').disabled = !s || data.calibration_loaded || data.job.state === 'running' || !c || s.pairs.length < required;
+  $('#fit').disabled = !s || data.calibration_loaded || running || !c || !canFit;
   $('#measure').disabled = !$('#trial-requirement').hidden;
   $('#freeze-trial').disabled = !loaded || data.offline;
   for (const id of ['export', 'export-trials'])
     $('#' + id).disabled = !s || data.job.state === 'running';
-  $('#capture-hint').textContent = !s ? 'Start with rig setup.' : s.pairs.length < required ? 'Capture varied poses; validation pairs will be selected automatically.' : c.bars.filter(b => b.label !== 'Tape distance ranges').some(b => b.percent < 70) ? 'Inspect weak coverage bars; add varied poses if useful.' : 'Training goal reached. Fit when ready.';
+  $('#capture-hint').textContent = reviewCopy ? `Review copy of ${s.review_source.id}. Keep ${goal} training and at least three held-out pairs to fit.` : !s ? 'Start with rig setup.' : s.pairs.length < required ? 'Capture varied poses; validation pairs will be selected automatically.' : c.bars.filter(b => b.label !== 'Tape distance ranges').some(b => b.percent < 70) ? 'Inspect weak coverage bars; add varied poses if useful.' : 'Training goal reached. Fit when ready.';
+  $('#review-copy').hidden = !s?.fit_directory || !s?.split_frozen;
+  $('#review-copy').disabled = running;
+  $('#split-description').textContent = reviewCopy
+    ? 'Retained pairs keep their original training and held-out roles. The review fit reports rectification error on the previously evaluated held-out pairs.'
+    : splitDescription;
   const tape = c?.tape_distance_mm;
   $('#tape-summary').textContent = tape?.minimum !== null && tape?.minimum !== undefined ? `Tape distances: ${tape.minimum}–${tape.maximum} mm. Near <${tape.near_below} / far >${tape.far_above} mm.` : 'Tape distances not entered. Size coverage is a distance proxy.';
   if (!s)
@@ -370,7 +393,8 @@ function renderStatus(data) {
     const v = s.calibration.validation, m = s.calibration.metrics;
     const p = document.createElement('p');
     p.className = 'big';
-    p.textContent = `${v.status} · ${v.percent_le_5_px.toFixed(1)}% of ${v.corners} corners ≤5 px across ${v.pairs} held-out pairs. Mean ${v.mean_px.toFixed(2)} / median ${v.median_px.toFixed(2)} / max ${v.max_px.toFixed(2)} px.`;
+    const result = v.threshold_status ? `${v.threshold_status} on review threshold` : v.status;
+    p.textContent = `${result} · ${v.percent_le_5_px.toFixed(1)}% of ${v.corners} corners ≤5 px across ${v.pairs} held-out pairs. Mean ${v.mean_px.toFixed(2)} / median ${v.median_px.toFixed(2)} / max ${v.max_px.toFixed(2)} px.`;
     const q = document.createElement('p');
     q.textContent = `Fitted baseline ${m.fitted_baseline_mm.toFixed(2)} mm; nominal ${m.nominal_baseline_mm} mm. Stereo RMS ${m.stereo_rms_px.toFixed(3)} px. Parameters and maps saved and reloaded.`;
     output.append(p, q);
@@ -406,50 +430,111 @@ function renderStatus(data) {
   }
   $('#trial-summary').textContent = s.d6 ? `First-three acceptance run: ${s.d6.status}. ${s.trials.length} total attempts retained. D3 remains BLOCKED.` : 'No trials yet.';
 }
-let galleryKey = '';
+let galleryKey = '', gallerySession = '';
 
 function renderGallery(s, frozen) {
   const removed = new Set((s.excluded_pairs || []).map(p => p.id));
   const entries = [...s.pairs, ...(s.excluded_pairs || [])].sort((a, b) => b.id.localeCompare(a.id));
-  const key = s.id + ':' + entries.map(p => p.id + (removed.has(p.id) ? 'x' : p.role)).join(',') + ':' + frozen;
+  const key = JSON.stringify([s.id, frozen, entries.map(p => [p.id, p.role, removed.has(p.id), !!p.flip_right_origin])]);
   if (key === galleryKey)
     return;
   galleryKey = key;
   const gallery = $('#capture-gallery');
+  const sameSession = gallerySession === s.id;
+  const scrollTop = sameSession ? gallery.scrollTop : 0;
+  const checked = new Map(sameSession ? [...gallery.querySelectorAll('input:checked')].map(c => [c.value, c.dataset.removed]) : []);
+  const focused = sameSession && gallery.contains(document.activeElement) ? document.activeElement.dataset.originPair : undefined;
+  gallerySession = s.id;
   gallery.replaceChildren();
   $('#gallery-count').textContent = `${s.pairs.length} retained · ${removed.size} deleted`;
   for (const pair of entries) {
     const card = document.createElement('div');
-    card.className = 'session';
+    card.className = 'capture-card';
+    const actions = document.createElement('div');
+    actions.className = 'actions';
     const label = document.createElement('label');
     label.className = 'check';
     const check = document.createElement('input');
     check.type = 'checkbox';
     check.value = pair.id;
-    check.dataset.removed = String(removed.has(pair.id));
+    const deleted = removed.has(pair.id);
+    const flipped = !!pair.flip_right_origin;
+    check.dataset.removed = String(deleted);
+    check.checked = checked.get(pair.id) === check.dataset.removed;
     check.disabled = frozen;
-    label.append(check, document.createTextNode(`${pair.id} · ${removed.has(pair.id) ? 'Deleted' : s.split_frozen ? pair.role : 'Awaiting random split'}`));
-    card.append(label);
+    label.append(check, document.createTextNode(`${pair.id} · ${deleted ? 'Deleted' : (s.split_frozen || s.review_source) ? pair.role : 'Awaiting random split'}`));
+    const reverse = document.createElement('button');
+    reverse.textContent = 'Reverse origin corner';
+    reverse.setAttribute('aria-label', `Reverse origin corner for pair ${pair.id} on the right`);
+    reverse.setAttribute('aria-pressed', String(flipped));
+    reverse.dataset.originPair = pair.id;
+    reverse.disabled = frozen || deleted;
+    reverse.onclick = () => reverseOrigin(s.id, pair.id, !flipped);
+    actions.append(label, reverse);
+    card.append(actions);
     const views = document.createElement('div');
-    views.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:4px';
-    for (const side of ['left', 'right']) {
-      const a = document.createElement('a');
-      a.href = fileURL(`captures/${pair.id}/${side}.jpg`);
-      a.target = '_blank';
-      a.rel = 'noopener';
+    views.className = 'capture-views';
+    for (const side of sides) {
+      const view = document.createElement('div');
+      view.className = 'capture-view';
+      const annotated = document.createElement('a');
+      annotated.href = `/wizard/capture-preview/${encodeURIComponent(s.id)}/${encodeURIComponent(pair.id)}/${side}`;
+      if (side === 'right')
+        annotated.search = `?flipped=${flipped}`;
+      annotated.target = '_blank';
+      annotated.rel = 'noopener';
+      const original = document.createElement('a');
+      original.href = fileURL(`captures/${pair.id}/${side}.jpg`);
+      original.target = '_blank';
+      original.rel = 'noopener';
+      original.textContent = side === 'left' ? 'Left original' : 'Right original';
+      const caption = document.createElement('small');
+      caption.append(original);
       const img = document.createElement('img');
-      img.src = a.href;
-      img.alt = `Capture ${pair.id} ${side}`;
+      img.alt = `Capture ${pair.id} ${side} with corner overlay`;
       img.loading = 'lazy';
-      img.style.width = '100%';
-      a.append(img);
-      views.append(a);
+      if (s.image_size)
+        img.style.aspectRatio = s.image_size.join(' / ');
+      img.onerror = () => {
+        img.onerror = null;
+        img.alt = `Capture ${pair.id} ${side}`;
+        annotated.href = img.src = original.href;
+        caption.append(' · Overlay unavailable');
+      };
+      img.src = annotated.href;
+      annotated.append(img);
+      view.append(annotated, caption);
+      views.append(view);
     }
     card.append(views);
     gallery.append(card);
+    if (focused === pair.id)
+      reverse.focus({ preventScroll: true });
   }
+  gallery.scrollTop = scrollTop;
   for (const id of ['delete-selected', 'restore-selected', 'select-all', 'select-last'])
     $('#' + id).disabled = frozen;
+}
+
+$('#review-copy').onclick = async () => {
+  try {
+    await action('review-copy', { id: statusData.session.id });
+    await refresh();
+    openCaptureSession();
+  }
+  catch (e) {
+    notice(e.message, true);
+  }
+};
+
+async function reverseOrigin(sessionId, id, flipped) {
+  try {
+    await action('reverse-origin', { session_id: sessionId, id, flipped });
+    await refresh();
+  }
+  catch (e) {
+    notice(e.message, true);
+  }
 }
 $('#gallery-panel').ontoggle = () => {
   if ($('#gallery-panel').open) {
@@ -1074,7 +1159,7 @@ async function initialize() {
   if (statusData.calibration_loaded)
     go(3);
   else if (statusData.session)
-    go(statusData.session.split_frozen ? 2 : 1);
+    openCaptureSession();
   else {
     if (last && statusData.sessions.some(s => s.fitted && s.id === last))
       await openSession(last);

@@ -160,6 +160,49 @@ class GeometryTests(unittest.TestCase):
             self.assertTrue(wizard._similar_pose([c + 1 for c in corners], 640))
             self.assertFalse(wizard._similar_pose([c + 30 for c in corners], 640))
 
+    def test_saved_origin_flip_updates_overlay_and_calibration_after_reload(self):
+        left = geometry.object_points(self.setup)[:, :2].reshape(-1, 1, 2) / 2 + [180, 130]
+        left = left.astype(self.np.float32)
+        stored_right = (left - self.np.float32([35, 0]))[::-1].copy()
+        raw = geometry.jpeg(self.np.full((480, 640, 3), 90, self.np.uint8))
+        with tempfile.TemporaryDirectory() as directory:
+            wizard = CalibrationWizard({}, directory, {}, offline=True)
+            session_id = wizard.action("new", {"settings": {}})["id"]
+            wizard._capture(
+                {"role": "training", "stationary": True},
+                snapshot=({"left": raw, "right": raw}, {}),
+                detected=(left, stored_right),
+            )
+            folder = wizard.directory / "captures/0001"
+            original_corners = (folder / "corners.npz").read_bytes()
+            left_preview = wizard.capture_preview(session_id, "0001", "left")
+            right_preview = wizard.capture_preview(session_id, "0001", "right")
+
+            change = {"session_id": session_id, "id": "0001", "flipped": True}
+            wizard.action("reverse-origin", change)
+            wizard.action("reverse-origin", change)
+            wizard.action("load", {"id": session_id})
+            self.assertEqual(len(wizard.session["capture_edits"]), 1)
+            pair = wizard.session["pairs"][0]
+            _, effective_right = wizard._load_corners([pair])[0]
+            self.np.testing.assert_array_equal(effective_right, stored_right)
+            self.assertEqual(wizard.capture_preview(session_id, "0001", "left"), left_preview)
+            self.assertNotEqual(wizard.capture_preview(session_id, "0001", "right"), right_preview)
+
+            wizard.action("edit-captures", {"ids": ["0001"]})
+            with self.assertRaisesRegex(ValueError, "retained capture"):
+                wizard.action("reverse-origin", change | {"flipped": False})
+            wizard.action("edit-captures", {"ids": ["0001"], "restore": True})
+            self.assertTrue(wizard.session["pairs"][0]["flip_right_origin"])
+            wizard.action("reverse-origin", change | {"flipped": False})
+            self.assertEqual(wizard.capture_preview(session_id, "0001", "right"), right_preview)
+            self.assertEqual((folder / "corners.npz").read_bytes(), original_corners)
+            self.assertEqual((folder / "right.jpg").read_bytes(), raw)
+
+            wizard.session["split_frozen"] = {"0001": "training"}
+            with self.assertRaisesRegex(ValueError, "Frozen calibration split"):
+                wizard.action("reverse-origin", change)
+
     def setUp(self):
         self.cv, self.np = geometry.vision()
         self.setup = geometry.validate_setup({})
@@ -322,6 +365,36 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(
                 restored.session["calibration"]["heldout_ids"], wizard.session["calibration"]["heldout_ids"]
             )
+            review = CalibrationWizard(streams, Path(directory), {"fixture": "SYNTHETIC"})
+            original_index = (wizard.directory / "session.json").read_bytes()
+            copy_id = review.action("review-copy", {"id": session_id})["id"]
+            self.assertNotEqual(copy_id, session_id)
+            self.assertEqual(review.session["review_source"]["id"], session_id)
+            self.assertIsNone(review.model)
+            self.assertEqual(review.session["attempts"], wizard.session["attempts"])
+            heldout = wizard.session["calibration"]["heldout_ids"]
+            capture = f"captures/{heldout[0]}/right.jpg"
+            self.assertEqual((review.directory / capture).read_bytes(),
+                             (wizard.directory / capture).read_bytes())
+            overlays = review.directory / "review-overlays" / heldout[0]
+            self.assertEqual(review.capture_preview(copy_id, heldout[0], "right"),
+                             (overlays / "right.jpg").read_bytes())
+            review.action("reverse-origin", {"session_id": copy_id, "id": heldout[0], "flipped": True})
+            self.assertEqual(review.capture_preview(copy_id, heldout[0], "right"),
+                             (overlays / "right-reversed.jpg").read_bytes())
+            review.action("reverse-origin", {"session_id": copy_id, "id": heldout[0], "flipped": False})
+            review.action("edit-captures", {"ids": [heldout[0]]})
+            with self.assertRaisesRegex(ValueError, "three original held-out"):
+                review.action("fit", {})
+            review.action("edit-captures", {"ids": [heldout[0]], "restore": True})
+            review.action("fit", {})
+            review.worker.join(timeout=60)
+            self.assertEqual(review.job["state"], "complete", review.job)
+            self.assertEqual(review.session["split_frozen"], wizard.session["split_frozen"])
+            self.assertEqual(review.session["calibration"]["heldout_ids"], heldout)
+            self.assertEqual(review.session["calibration"]["validation"]["status"], "NOT TESTED")
+            self.assertEqual(review.session["calibration"]["validation"]["threshold_status"], "PASS")
+            self.assertEqual((wizard.directory / "session.json").read_bytes(), original_index)
             for traversal in ("../../outside.json", "/etc/passwd"):
                 with self.assertRaises(ValueError):
                     restored.artifact(session_id, traversal)

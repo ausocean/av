@@ -6,6 +6,8 @@ import json
 import math
 import random
 import re
+import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -29,6 +31,59 @@ def write_json(path, value):
 
 def image_data(image):
     return "data:image/jpeg;base64," + base64.b64encode(geometry.jpeg(image)).decode()
+
+
+def board_preview(image, corners, settings):
+    cv, _ = geometry.vision()
+    height, width = image.shape[:2]
+    preview_height = round(height * 720 / width)
+    preview = cv.resize(image, (720, preview_height))
+    if corners is None:
+        return preview
+    points = corners.copy()
+    points[..., 0] *= 720 / width
+    points[..., 1] *= preview_height / height
+    pattern = (settings["board_columns"], settings["board_rows"])
+    cv.drawChessboardCorners(preview, pattern, points, True)
+    x, y = (round(float(value)) for value in points[0, 0])
+    yellow = (0, 255, 255)
+    font = cv.FONT_HERSHEY_SIMPLEX
+    font_scale = 0.65
+    (label_width, label_height), _ = cv.getTextSize("ORIGIN", font, font_scale, 2)
+    label_x = x + 15 if x + 19 + label_width < preview.shape[1] else x - 15 - label_width
+    label_y = min(max(y - 7, label_height + 4), preview_height - 5)
+    cv.circle(preview, (x, y), 11, (0, 0, 0), 5, cv.LINE_AA)
+    cv.circle(preview, (x, y), 11, yellow, 2, cv.LINE_AA)
+    cv.putText(preview, "ORIGIN", (label_x, label_y), font, font_scale, (0, 0, 0), 5, cv.LINE_AA)
+    cv.putText(preview, "ORIGIN", (label_x, label_y), font, font_scale, yellow, 2, cv.LINE_AA)
+    return preview
+
+
+def read_board_corners(path):
+    _, np = geometry.vision()
+    with np.load(path, allow_pickle=False) as saved:
+        return saved["left"], saved["right"]
+
+
+def write_review_overlays(directory, session):
+    """Save both right-origin choices with the unmodified capture files nearby."""
+    settings = session["settings"]
+    for pair in session["pairs"] + session.get("excluded_pairs", []):
+        capture = directory / "captures" / pair["id"]
+        folder = directory / "review-overlays" / pair["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        left, right, _ = geometry.align_corner_order(
+            *read_board_corners(capture / "corners.npz"), settings["board_columns"]
+        )
+        left_image = geometry.decode((capture / "left.jpg").read_bytes())
+        right_image = geometry.decode((capture / "right.jpg").read_bytes())
+        for name, image, corners in (
+            ("left", left_image, left),
+            ("right", right_image, right),
+            ("right-reversed", right_image, right[::-1].copy()),
+        ):
+            data = geometry.jpeg(board_preview(image, corners, settings))
+            (folder / f"{name}.jpg").write_bytes(data)
 
 
 class CalibrationWizard:
@@ -80,6 +135,7 @@ class CalibrationWizard:
                                 "validation": saved.get("calibration", {})
                                 .get("validation", {})
                                 .get("status"),
+                                "review_copy": bool(saved.get("review_source")),
                             }
                         )
                     except (OSError, ValueError, KeyError):
@@ -139,34 +195,18 @@ class CalibrationWizard:
         """Inspect a snapshot and optionally save that exact detected pair."""
         with self.lock:
             self._require_session()
-            cv, _ = geometry.vision()
             raw, metadata = self._snapshot()
             images = self._images(raw)
+            settings = self.session["settings"]
             output, found, detected = {}, True, []
             for side, image in zip(("left", "right"), images, strict=True):
                 try:
-                    corners = geometry.detect(
-                        image, self.session["settings"], right=side == "right"
-                    )
+                    corners = geometry.detect(image, settings, right=side == "right")
                     detected.append(corners)
-                    cv.drawChessboardCorners(
-                        image,
-                        (
-                            self.session["settings"]["board_columns"],
-                            self.session["settings"]["board_rows"],
-                        ),
-                        corners,
-                        True,
-                    )
-                    origin = tuple(int(v) for v in corners[0, 0])
-                    cv.circle(image, origin, 12, (0, 255, 255), 3)
-                    cv.putText(
-                        image, "ORIGIN", origin, cv.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2
-                    )
                 except ValueError:
+                    corners = None
                     found = False
-                image = cv.resize(image, (720, round(image.shape[0] * 720 / image.shape[1])))
-                output[side] = image_data(image)
+                output[side] = image_data(board_preview(image, corners, settings))
             result = {"images": output, "detected_both": found}
             if data and data.get("auto_save") is True and found:
                 duplicate = any(
@@ -204,6 +244,36 @@ class CalibrationWizard:
                 ):
                     return True
         return False
+
+    def _reverse_origin(self, data):
+        if self.session.get("split_frozen") or self.session.get("fit_directory"):
+            raise ValueError("Frozen calibration split. Start a new session to change origins")
+        if data.get("session_id") != self.session["id"]:
+            raise ValueError("Active calibration session changed")
+        capture_id, flipped = data.get("id"), data.get("flipped")
+        if type(flipped) is not bool:
+            raise ValueError("Specify whether to reverse the origin")
+        pairs = self.session["pairs"]
+        pair = next((p for p in pairs if p["id"] == capture_id), None)
+        if pair is None:
+            raise ValueError("Select a retained capture")
+        if pair.get("flip_right_origin", False) != flipped:
+            updated = pair | {"flip_right_origin": flipped}
+            session = self.session | {
+                "pairs": [updated if p is pair else p for p in pairs],
+                "capture_edits": [
+                    *self.session.get("capture_edits", []),
+                    {
+                        "utc": utc(),
+                        "ids": [capture_id],
+                        "action": "set_right_origin_flip",
+                        "flipped": flipped,
+                    },
+                ],
+            }
+            write_json(self.directory / "session.json", session)
+            self.session = session
+        return {"id": capture_id, "flipped": flipped}
 
     def _edit_captures(self, data):
         if self.session.get("split_frozen") or self.session.get("fit_directory"):
@@ -252,6 +322,20 @@ class CalibrationWizard:
         self.session["coverage"] = self._coverage()
         self._save()
 
+    def _freeze_split(self):
+        if not self.session.get("review_source"):
+            self._freeze_random_split()
+            return
+        if self.session.get("split_frozen"):
+            return
+        pairs = self.session["pairs"]
+        training = sum(p["role"] == "training" for p in pairs)
+        if training < self.session["settings"]["training_goal"] or len(pairs) - training < 3:
+            raise ValueError("Keep the training goal and at least three original held-out pairs")
+        self.session["split_frozen"] = {p["id"]: p["role"] for p in pairs}
+        self.session["split_frozen_utc"] = utc()
+        self._save()
+
     def _coverage(self):
         records = [p for p in self.session["pairs"] if p["role"] == "training"]
         per_camera = {}
@@ -295,6 +379,8 @@ class CalibrationWizard:
 
     def _capture(self, data, *, snapshot=None, detected=None):
         self._require_session()
+        if self.session.get("review_source"):
+            raise ValueError("Review copies use the saved captures from the original session")
         if self.session.get("fit_directory") or self.session.get("split_frozen"):
             raise ValueError(
                 "Split is frozen. Create a new session for additional calibration images"
@@ -360,18 +446,17 @@ class CalibrationWizard:
         return {"pair": record, "coverage": self.session["coverage"]}
 
     def _load_corners(self, pairs, normalize=True):
-        _, np = geometry.vision()
         output = []
         for record in pairs:
-            with np.load(
-                self.directory / "captures" / record["id"] / "corners.npz", allow_pickle=False
-            ) as saved:
-                left, right = saved["left"], saved["right"]
-                if normalize:
-                    left, right, _ = geometry.align_corner_order(
-                        left, right, self.session["settings"]["board_columns"]
-                    )
-                output.append((left, right))
+            left, right = read_board_corners(
+                self.directory / "captures" / record["id"] / "corners.npz"
+            )
+            if normalize:
+                left, right, _ = geometry.align_corner_order(
+                    left, right, self.session["settings"]["board_columns"],
+                    flip_right=record.get("flip_right_origin", False),
+                )
+            output.append((left, right))
         return output
 
     def _stage(self, stage, percent):
@@ -390,6 +475,7 @@ class CalibrationWizard:
                 self._load_corners(training, normalize=False),
                 self.session["settings"],
                 tuple(self.session["image_size"]),
+                flip_right_origins=[p.get("flip_right_origin", False) for p in training],
             )
             self._stage("Save and reload parameters and rectification maps", 55)
             np.savez_compressed(folder / "calibration.npz", **model)
@@ -407,7 +493,10 @@ class CalibrationWizard:
                 "training_ids": [p["id"] for p in training],
                 "heldout_ids": [p["id"] for p in heldout],
                 "corner_order_alignment": {
-                    "method": "Row and column directions in near-parallel camera views",
+                    "method": "Camera-view row and column directions with operator overrides",
+                    "manual_flip_ids": [
+                        p["id"] for p in self.session["pairs"] if p.get("flip_right_origin")
+                    ],
                     "right_reversed_ids": [
                         p["id"]
                         for p, corners in zip(
@@ -416,7 +505,8 @@ class CalibrationWizard:
                             strict=True,
                         )
                         if geometry.align_corner_order(
-                            *corners, self.session["settings"]["board_columns"]
+                            *corners, self.session["settings"]["board_columns"],
+                            flip_right=p.get("flip_right_origin", False),
                         )[2]
                     ],
                     "raw_detections_preserved": True,
@@ -425,6 +515,14 @@ class CalibrationWizard:
                 "d3_status": "BLOCKED",
                 "limitation": "Preview snapshots with unverified trigger-event association",
             }
+            if source := self.session.get("review_source"):
+                report["review_source"] = source
+                validation["threshold_status"] = validation["status"]
+                validation["status"] = "NOT TESTED"
+                validation["note"] = "Review fit using previously evaluated held-out captures."
+                fit_stage = f"Held-out threshold {validation['threshold_status']} (review fit)"
+            else:
+                fit_stage = f"Held-out geometry {validation['status']}"
             report["training_pose_estimates"] = []
             board = geometry.object_points(self.session["settings"])
             centre = board.mean(axis=0).reshape(3, 1)
@@ -484,7 +582,7 @@ class CalibrationWizard:
                 self.session["files"] = [f"{folder.name}/{p.name}" for p in folder.iterdir()]
                 self.job = {
                     "state": "complete",
-                    "stage": f"Held-out geometry {validation['status']}",
+                    "stage": fit_stage,
                     "percent": 100,
                 }
                 self.session["job"] = dict(self.job)
@@ -685,12 +783,53 @@ class CalibrationWizard:
         self._save()
         return {"id": name}
 
+    def _create_review_copy(self, source_id):
+        folder = self.safe_session(source_id)
+        source = json.loads((folder / "session.json").read_text())
+        if not source.get("fit_directory") or not source.get("split_frozen"):
+            raise ValueError("Choose a completed calibration with saved captures")
+        if not self.offline and source["acquisition"] != self.acquisition:
+            raise ValueError("Saved acquisition mode/settings differ from this preview")
+        for pair in source["pairs"]:
+            pair["role"] = source["split_frozen"][pair["id"]]
+        excluded = source.get("excluded_pairs", [])
+        if not source.get("review_source"):
+            excluded = [p | {"role": "training"} for p in excluded]
+        name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+        job = {"state": "idle", "stage": "Review saved calibration pairs", "percent": 0}
+        session = {
+            key: source[key] for key in (
+                "settings", "pairs", "attempts", "image_size", "acquisition", "coverage"
+            )
+        }
+        session.update(
+            id=name, created_utc=utc(), job=job, files=[], trials=[], d3_status="BLOCKED",
+            excluded_pairs=excluded,
+            capture_edits=source.get("capture_edits", []),
+            split_policy={"selection": "Retained roles from the original split", "minimum": 3},
+            review_source={"id": source_id, "fit_directory": source["fit_directory"]},
+        )
+        directory = self.root / name
+        with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+            staged = Path(temporary) / name
+            shutil.copytree(folder / "captures", staged / "captures")
+            write_review_overlays(staged, session)
+            write_json(staged / "session.json", session)
+            staged.rename(directory)
+        self.directory, self.session, self.job = directory, session, job
+        self.model = self.frame = self.previous_frame = self.tracker = None
+        return {"id": name}
+
     def action(self, action, data):
         with self.lock:
             if action in ("new", "import"):
                 if self.job["state"] == "running":
                     raise ValueError("Wait for calibration to finish")
                 return self._create(data, importing=action == "import")
+            if action == "review-copy":
+                if self.job["state"] == "running":
+                    raise ValueError("Wait for calibration to finish")
+                return self._create_review_copy(data.get("id"))
             if action == "load":
                 if self.job["state"] == "running":
                     raise ValueError("Wait for calibration to finish")
@@ -726,6 +865,8 @@ class CalibrationWizard:
                 return self._capture(data)
             if action == "edit-captures":
                 return self._edit_captures(data)
+            if action == "reverse-origin":
+                return self._reverse_origin(data)
             if action == "reprocess":
                 if not self.session.get("split_frozen") or not self.session.get("calibration"):
                     raise ValueError("Generate the first calibration before reprocessing")
@@ -749,7 +890,7 @@ class CalibrationWizard:
             if action == "fit":
                 if self.model is not None:
                     raise ValueError("Calibration already saved; create a new session to refit")
-                self._freeze_random_split()
+                self._freeze_split()
                 self._stage("Freeze split and prepare calibration", 5)
                 self.worker = threading.Thread(
                     target=self._fit, daemon=True, name="stereo-calibration"
@@ -937,6 +1078,34 @@ class CalibrationWizard:
         if path.suffix not in (".jpg", ".json", ".npz", ".npy", ".zip"):
             raise ValueError("Unsupported evidence file")
         return path
+
+    def capture_preview(self, session, capture_id, side):
+        if not re.fullmatch(r"[0-9]{4}", capture_id) or side not in ("left", "right"):
+            raise ValueError("Invalid capture preview URL")
+        index = self.artifact(session, "session.json")
+        saved = json.loads(index.read_text())
+        pairs = saved["pairs"] + saved.get("excluded_pairs", [])
+        pair = next((p for p in pairs if p["id"] == capture_id), None)
+        if pair is None:
+            raise ValueError("Capture unavailable")
+        if saved.get("review_source"):
+            flipped = side == "right" and pair.get("flip_right_origin")
+            variant = "right-reversed" if flipped else side
+            try:
+                overlay = self.artifact(session, f"review-overlays/{capture_id}/{variant}.jpg")
+            except ValueError:
+                pass  # Earlier review copies render from saved detections.
+            else:
+                return overlay.read_bytes()
+        folder = f"captures/{capture_id}"
+        settings = saved["settings"]
+        left, right = read_board_corners(self.artifact(session, f"{folder}/corners.npz"))
+        left, right, _ = geometry.align_corner_order(
+            left, right, settings["board_columns"], flip_right=pair.get("flip_right_origin", False)
+        )
+        raw = self.artifact(session, f"{folder}/{side}.jpg").read_bytes()
+        corners = left if side == "left" else right
+        return geometry.jpeg(board_preview(geometry.decode(raw), corners, settings))
 
     def close(self):
         if self.worker and self.worker.is_alive():

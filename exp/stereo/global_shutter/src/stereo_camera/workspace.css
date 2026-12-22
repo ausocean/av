@@ -103,6 +103,13 @@ progress { width: 100%; display: block; height: 12px }
 table { border-collapse: collapse; width: 100% }
 td, th, .session { padding: 8px 5px; text-align: left; border-bottom: 1px solid var(--line) }
 .files, .session { overflow-wrap: anywhere; gap: 12px }
+#capture-gallery { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; max-height: 650px; overflow: auto }
+#capture-gallery.review-copy { grid-template-columns: minmax(0,1fr); max-height: min(75vh, 850px) }
+.capture-card { min-width: 0; border: 1px solid var(--line); padding: 8px }
+.capture-card .actions { margin: 0 0 6px }
+.capture-views { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px }
+.capture-view img { display: block; width: 100%; background: #141a20; color: #e4ebf1 }
+.capture-view small { display: block; margin-top: 3px }
 dialog { width: min(470px,94vw); padding: 20px }
 dialog::backdrop { background: #13243375 }
 footer { border-top: 1px solid var(--line); justify-content: space-between; font-size: 12px; color: #485769 }
@@ -114,6 +121,7 @@ footer { border-top: 1px solid var(--line); justify-content: space-between; font
 @media(max-width: 760px) {
   #workspace { display: flex; flex-direction: column; align-items: stretch }
   .views { grid-template-columns: minmax(0,1fr) }
+  #capture-gallery { grid-template-columns: minmax(0,1fr) }
   #steps button, header nav button { padding: 8px }
   .recorder { margin-left: 0 }
   #disparity-panel { display: none }
