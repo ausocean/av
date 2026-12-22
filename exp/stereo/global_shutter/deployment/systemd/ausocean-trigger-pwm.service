@@ -1,0 +1,20 @@
+[Unit]
+Description=AusOcean shared exposure-trigger source (LEFT PI ONLY)
+Requires=ausocean-camera-trigger-mode.service
+After=ausocean-camera-trigger-mode.service
+Before=multi-user.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ausocean-trigger-pwm start
+ExecStop=/usr/local/sbin/ausocean-trigger-pwm stop
+ExecStopPost=/usr/local/sbin/ausocean-trigger-pwm stop
+TimeoutStartSec=40
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=AusOcean IMX296 external-trigger mode
+After=systemd-modules-load.service
+Before=multi-user.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ausocean-camera-trigger-mode
+TimeoutStartSec=40
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
