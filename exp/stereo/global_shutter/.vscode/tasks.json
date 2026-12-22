@@ -41,6 +41,28 @@
 			],
 			"isBackground": true,
 			"problemMatcher": []
+		},
+		{
+			"label": "Stereo offline sizing",
+			"type": "shell",
+			"command": "env",
+			"args": [
+				"PYTHONPATH=src",
+				"${workspaceFolder}/.venv/bin/python",
+				"-m",
+				"stereo_camera.cli",
+				"--config",
+				"config/example.json",
+				"preview",
+				"--port",
+				"8080",
+				"--external-trigger",
+				"--fps",
+				"30",
+				"--offline"
+			],
+			"isBackground": true,
+			"problemMatcher": []
 		}
 	]
 }

@@ -294,6 +294,7 @@ def serve_preview(
     fps: int,
     recording_dir: Path = Path("results/recordings"),
     external_trigger: bool = False,
+    offline: bool = False,
 ) -> None:
     """Serve a loopback-only page and two latest-frame MJPEG streams.
 
@@ -304,6 +305,7 @@ def serve_preview(
         fps: Requested frame rate.
         recording_dir: Local directory for operator-requested recordings and exports.
         external_trigger: Require external-trigger mode instead of free-running mode.
+        offline: Serve saved recordings without starting camera workers.
     """
     streams = {
         side: CameraStream(config[f"{side}_host"], config, width, fps, external_trigger)
@@ -318,8 +320,14 @@ def serve_preview(
     )
     for side, stream in streams.items():
         stream.recorder, stream.side = recorder, side
-    page = files("stereo_camera").joinpath("focus.html").read_bytes()
-    wizard_page = files("stereo_camera").joinpath("wizard.html").read_bytes()
+    assets = {
+        "/" + name: (files("stereo_camera").joinpath(name).read_bytes(), mime + "; charset=utf-8")
+        for name, mime in (
+            ("wizard.html", "text/html"),
+            ("workspace.css", "text/css"),
+            ("workspace.js", "text/javascript"),
+        )
+    }
     wizard = CalibrationWizard(
         streams,
         recording_dir.parent / "calibration",
@@ -330,13 +338,9 @@ def serve_preview(
             "requested_fps": fps,
             "hosts": {side: config[f"{side}_host"] for side in streams},
         },
+        recorder=recorder,
+        offline=offline,
     )
-
-    if external_trigger:
-        page = page.replace(
-            b"automatic exposure &amp; white balance",
-            b"EXTERNAL TRIGGER MODE 1 / fixed gain and colour",
-        )
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -346,10 +350,10 @@ def serve_preview(
 
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
-            if path == "/":
-                self._send(page, "text/html; charset=utf-8")
-            elif path in ("/wizard", "/wizard.html"):
-                self._send(wizard_page, "text/html; charset=utf-8")
+            if path in ("/", "/wizard"):
+                path = "/wizard.html"
+            if path in assets:
+                self._send(*assets[path])
             elif path in ("/wizard/status", "/wizard/inspect"):
                 try:
                     result = wizard.status() if path.endswith("status") else wizard.inspect()
@@ -408,7 +412,10 @@ def serve_preview(
                 except (ValueError, OSError) as exc:
                     self.send_error(404, str(exc))
             elif path in ("/left.mjpg", "/right.mjpg"):
-                self._stream(streams[path[1:].split(".")[0]])
+                if offline:
+                    self.send_error(503, "Offline review")
+                else:
+                    self._stream(streams[path[1:].split(".")[0]])
             elif path in ("/left.jpg", "/right.jpg"):
                 stream = streams[path[1:].split(".")[0]]
                 with stream.condition:
@@ -429,7 +436,8 @@ def serve_preview(
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 <= length <= 16384:
+                limit = 262144 if self.path == "/wizard/import" else 16384
+                if not 0 <= length <= limit:
                     raise ValueError("Invalid request length")
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
@@ -503,9 +511,10 @@ def serve_preview(
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     try:
-        for stream in streams.values():
-            stream.start()
-        LOGGER.info("Focus page: http://127.0.0.1:%s (Ctrl+C stops both streams)", port)
+        if not offline:
+            for stream in streams.values():
+                stream.start()
+        LOGGER.info("Stereo workspace: http://127.0.0.1:%s", port)
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
         LOGGER.info("Stopping focus preview")

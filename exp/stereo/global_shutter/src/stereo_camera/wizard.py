@@ -34,8 +34,10 @@ def image_data(image):
 class CalibrationWizard:
     """Serialize jobs and retain raw attempts, immutable splits and trial evidence."""
 
-    def __init__(self, streams, root, acquisition):
+    def __init__(self, streams, root, acquisition, *, recorder=None, offline=False):
         self.streams, self.root, self.acquisition = streams, Path(root), acquisition
+        self.recorder, self.offline = recorder, offline
+        self.previous_frame = None
         self.lock = threading.RLock()
         self.session = None
         self.directory = None
@@ -65,7 +67,7 @@ class CalibrationWizard:
         with self.lock:
             sessions = []
             if self.root.exists():
-                for path in sorted(self.root.glob("*/session.json"), reverse=True)[:30]:
+                for path in sorted(self.root.glob("*/session.json"), reverse=True):
                     try:
                         saved = json.loads(path.read_text())
                         sessions.append(
@@ -73,12 +75,18 @@ class CalibrationWizard:
                                 "id": path.parent.name,
                                 "created": saved["created_utc"],
                                 "medium": saved["settings"]["medium"],
+                                "fitted": bool(saved.get("fit_directory")),
+                                "size": saved.get("image_size"),
+                                "validation": saved.get("calibration", {})
+                                .get("validation", {})
+                                .get("status"),
                             }
                         )
                     except (OSError, ValueError, KeyError):
                         continue
             return {
                 "defaults": geometry.DEFAULT_SETUP,
+                "offline": self.offline,
                 "acquisition": self.acquisition,
                 "dependencies": self._dependency(),
                 "sessions": sessions,
@@ -89,6 +97,8 @@ class CalibrationWizard:
             }
 
     def _snapshot(self):
+        if self.offline:
+            raise ValueError("Offline review has no camera streams")
         raw, source = {}, {}
         for side, stream in self.streams.items():
             with stream.condition:
@@ -168,7 +178,10 @@ class CalibrationWizard:
                 if duplicate:
                     result["auto_save"] = {"state": "skipped", "reason": "Frame already saved"}
                 elif self._similar_pose(detected, images[0].shape[1]):
-                    result["auto_save"] = {"state": "skipped", "reason": "Same board pose; move or tilt the board"}
+                    result["auto_save"] = {
+                        "state": "skipped",
+                        "reason": "Same board pose; move or tilt the board",
+                    }
                 else:
                     try:
                         saved = self._capture(data, snapshot=(raw, metadata), detected=detected)
@@ -184,14 +197,17 @@ class CalibrationWizard:
         for pair in self.session["pairs"]:
             path = self.directory / "captures" / pair["id"] / "corners.npz"
             with np.load(path, allow_pickle=False) as previous:
-                if all(float(np.sqrt(np.mean(np.sum((current - previous[side]) ** 2, axis=2))))
-                       <= threshold for side, current in zip(("left", "right"), corners, strict=True)):
+                if all(
+                    float(np.sqrt(np.mean(np.sum((current - previous[side]) ** 2, axis=2))))
+                    <= threshold
+                    for side, current in zip(("left", "right"), corners, strict=True)
+                ):
                     return True
         return False
 
     def _edit_captures(self, data):
         if self.session.get("split_frozen") or self.session.get("fit_directory"):
-            raise ValueError("Calibration split is frozen; start a new session to change its evidence")
+            raise ValueError("Frozen calibration split. Start a new session to change captures")
         ids = data.get("ids")
         if not isinstance(ids, list) or not ids or any(not isinstance(i, str) for i in ids):
             raise ValueError("Select capture IDs first")
@@ -206,7 +222,11 @@ class CalibrationWizard:
         destination.extend(selected)
         destination.sort(key=lambda p: p["id"])
         self.session.setdefault("capture_edits", []).append(
-            {"utc": utc(), "ids": ids, "action": "restore" if restore else "delete_from_calibration"}
+            {
+                "utc": utc(),
+                "ids": ids,
+                "action": "restore" if restore else "delete_from_calibration",
+            }
         )
         self.session["coverage"] = self._coverage()
         self._save()
@@ -218,11 +238,15 @@ class CalibrationWizard:
         pairs = self.session["pairs"]
         count = max(3, math.ceil(len(pairs) * 0.1))
         if len(pairs) - count < self.session["settings"]["training_goal"]:
-            raise ValueError("Collect enough pairs for the training goal plus 10% held out (minimum three)")
+            raise ValueError("Collect the training goal plus 10% held out (minimum three)")
         heldout = set(random.SystemRandom().sample([p["id"] for p in pairs], count))
         for pair in pairs:
             pair["role"] = "heldout" if pair["id"] in heldout else "training"
-        self.session["split_policy"] = {"fraction": 0.1, "minimum": 3, "selection": "random before fitting"}
+        self.session["split_policy"] = {
+            "fraction": 0.1,
+            "minimum": 3,
+            "selection": "random before fitting",
+        }
         self.session["split_frozen"] = {p["id"]: p["role"] for p in pairs}
         self.session["split_frozen_utc"] = utc()
         self.session["coverage"] = self._coverage()
@@ -376,6 +400,7 @@ class CalibrationWizard:
             report = {
                 "created_utc": utc(),
                 "settings": self.session["settings"],
+                "acquisition": self.session["acquisition"],
                 "model": "OpenCV pinhole + distortion; wet fit is an approximation",
                 "metrics": metrics,
                 "validation": validation,
@@ -384,15 +409,21 @@ class CalibrationWizard:
                 "corner_order_alignment": {
                     "method": "Row and column directions in near-parallel camera views",
                     "right_reversed_ids": [
-                        p["id"] for p, (l, r) in zip(
-                            self.session["pairs"], self._load_corners(self.session["pairs"], normalize=False), strict=True
-                        ) if geometry.align_corner_order(l, r, self.session["settings"]["board_columns"])[2]
+                        p["id"]
+                        for p, corners in zip(
+                            self.session["pairs"],
+                            self._load_corners(self.session["pairs"], normalize=False),
+                            strict=True,
+                        )
+                        if geometry.align_corner_order(
+                            *corners, self.session["settings"]["board_columns"]
+                        )[2]
                     ],
                     "raw_detections_preserved": True,
                 },
                 "software": self._dependency(),
                 "d3_status": "BLOCKED",
-                "limitation": "Latest preview snapshots; matching trigger-event association is unverified",
+                "limitation": "Preview snapshots with unverified trigger-event association",
             }
             report["training_pose_estimates"] = []
             board = geometry.object_points(self.session["settings"])
@@ -446,7 +477,7 @@ class CalibrationWizard:
                 if self.session.get("fit_directory"):
                     self.session["trials"] = []
                     self.session.pop("d6", None)
-                    self.frame, self.tracker = None, None
+                    self.frame, self.previous_frame, self.tracker = None, None, None
                 self.model = model
                 self.session["fit_directory"] = folder.name
                 self.session["calibration"] = report
@@ -464,14 +495,44 @@ class CalibrationWizard:
                 self.session["job"] = dict(self.job)
                 self._save()
 
+    def _recorded(self, data):
+        if self.model is None or self.recorder is None:
+            raise ValueError("Load a calibration and select a recording first")
+        indices = {side: data.get(side) for side in ("left", "right")}
+        raw, manifest = self.recorder.read_pair(
+            data.get("id"), indices["left"], indices["right"], self.session["acquisition"]
+        )
+        metadata = {
+            "recording_id": manifest["id"],
+            "started_utc": manifest["started_utc"],
+            "acquisition": manifest["acquisition"],
+            "hosts": manifest["hosts"],
+            "sources": {
+                side: {"index": indices[side], "sha256": hashlib.sha256(image).hexdigest()}
+                for side, image in raw.items()
+            },
+            "association": "Operator-selected recording indices, event association unverified",
+            "d3_status": "BLOCKED",
+            "timing_source": "File indices only, no exposure timing",
+        }
+        self.tracker = None
+        return self._process(raw, metadata)
+
     def _live(self):
         self._require_session()
         if self.model is None:
             raise ValueError("Fit or reload a calibration first")
         raw, metadata = self._snapshot()
         hashes = [metadata["sources"][s]["sha256"] for s in ("left", "right")]
-        if self.frame and hashes == self.frame["hashes"]:
+        if (
+            self.frame
+            and "recording_id" not in self.frame["source"]
+            and hashes == self.frame["hashes"]
+        ):
             raise ValueError("No new camera frames; previous measurements are stale")
+        return self._process(raw, metadata)
+
+    def _process(self, raw, metadata):
         images = self._images(raw)
         rectified = geometry.rectify(self.model, *images)
         views, projections, disparity, colored = geometry.disparity_view(
@@ -486,7 +547,7 @@ class CalibrationWizard:
             "projections": projections,
             "disparity": disparity,
             "colored": colored,
-            "hashes": hashes,
+            "hashes": [metadata["sources"][s]["sha256"] for s in ("left", "right")],
             "created": time.monotonic(),
         }
         tracking = {"state": "off"}
@@ -506,6 +567,8 @@ class CalibrationWizard:
                 tracking = {"state": "lost", "error": str(exc)}
                 self.tracker = None
         frame["tracking"] = tracking
+        # One live request can be in flight when the operator freezes the displayed view.
+        self.previous_frame = self.frame if "recording_id" not in metadata else None
         self.frame = frame
         return {
             "frame_id": frame["id"],
@@ -519,10 +582,19 @@ class CalibrationWizard:
             "tracking": tracking,
             "source": metadata,
             "calibration_status": self.session["calibration"]["validation"]["status"],
-            "warning": "Independent preview frames. Moving-object sizes experimental; D3 BLOCKED",
+            "warning": metadata["association"],
         }
 
-    def _frame(self, data):
+    def _frame(self, data, *, allow_previous=False):
+        previous = self.previous_frame
+        if (
+            allow_previous
+            and previous
+            and "recording_id" not in previous["source"]
+            and data.get("frame_id") == previous["id"]
+        ):
+            self.frame, self.previous_frame = previous, None
+            self.tracker = None
         if self.frame is None or data.get("frame_id") != self.frame["id"]:
             raise ValueError("Displayed frame expired; refresh or freeze a new view")
         return self.frame
@@ -547,43 +619,85 @@ class CalibrationWizard:
         )
         return folder
 
+    def _create(self, data, importing):
+        _, np = geometry.vision()
+        report = data.get("report") if importing else None
+        model = None
+        acquisition = self.acquisition
+        if importing:
+            if not isinstance(report, dict) or not isinstance(report.get("settings"), dict):
+                raise ValueError("Choose an AusOcean calibration.json report")
+            if data.get("confirmed") is not True:
+                raise ValueError("Confirm matching optics, medium and image orientation")
+            json.dumps(report, allow_nan=False)
+            settings = geometry.validate_setup(report["settings"])
+            model = geometry.imported_model(report)
+            acquisition = report.get("acquisition", self.acquisition)
+            if (
+                not isinstance(acquisition, dict)
+                or acquisition.keys() != self.acquisition.keys()
+                or type(acquisition.get("external_trigger")) is not bool
+                or acquisition.get("rotation_degrees") not in (0, 180)
+                or not isinstance(acquisition.get("hosts"), dict)
+                or (not self.offline and acquisition != self.acquisition)
+                or acquisition.get("width") != int(model["size"][0])
+            ):
+                raise ValueError("Calibration acquisition settings differ from this preview")
+        else:
+            settings = geometry.validate_setup(data.get("settings", {}))
+        name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+        directory = self.root / name
+        directory.mkdir(parents=True, exist_ok=False)
+        session = {
+            "id": name,
+            "created_utc": utc(),
+            "settings": settings,
+            "pairs": [],
+            "attempts": [],
+            "trials": [],
+            "files": [],
+            "acquisition": acquisition,
+            "d3_status": "BLOCKED",
+        }
+        if importing:
+            folder = directory / "imported"
+            folder.mkdir()
+            write_json(folder / "calibration.json", report)
+            np.savez_compressed(folder / "calibration.npz", **model)
+            # An external report carries no independent capture set for local validation.
+            session.update(
+                imported=True,
+                fit_directory=folder.name,
+                image_size=model["size"].tolist(),
+                calibration={"validation": {"status": "NOT TESTED"}},
+                files=["imported/calibration.json", "imported/calibration.npz"],
+                acquisition_inferred="acquisition" not in report,
+            )
+        self.directory, self.session, self.model = directory, session, model
+        self.frame, self.previous_frame, self.tracker = None, None, None
+        self.session["coverage"] = self._coverage()
+        self.job = {
+            "state": "idle",
+            "stage": "Imported for sizing" if importing else "Capture varied checkerboard poses",
+            "percent": 0,
+        }
+        session["job"] = dict(self.job)
+        self._save()
+        return {"id": name}
+
     def action(self, action, data):
         with self.lock:
-            if action == "new":
+            if action in ("new", "import"):
                 if self.job["state"] == "running":
                     raise ValueError("Wait for calibration to finish")
-                settings = geometry.validate_setup(data.get("settings", {}))
-                geometry.vision()
-                name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
-                self.directory = self.root / name
-                self.directory.mkdir(parents=True, exist_ok=False)
-                self.session = {
-                    "id": name,
-                    "created_utc": utc(),
-                    "settings": settings,
-                    "pairs": [],
-                    "attempts": [],
-                    "trials": [],
-                    "files": [],
-                    "acquisition": self.acquisition,
-                    "d3_status": "BLOCKED",
-                }
-                self.session["coverage"] = self._coverage()
-                self.model, self.frame, self.tracker = None, None, None
-                self.job = {
-                    "state": "idle",
-                    "stage": "Capture varied checkerboard poses",
-                    "percent": 0,
-                }
-                self._save()
-                return {"id": name}
+                return self._create(data, importing=action == "import")
             if action == "load":
                 if self.job["state"] == "running":
                     raise ValueError("Wait for calibration to finish")
                 folder = self.safe_session(data.get("id", ""))
                 session = json.loads((folder / "session.json").read_text())
                 geometry.validate_setup(session["settings"])
-                if session["acquisition"] != self.acquisition:
+                if not self.offline and session["acquisition"] != self.acquisition:
                     raise ValueError("Saved acquisition mode/settings differ from this preview")
                 model = None
                 if session.get("fit_directory"):
@@ -594,7 +708,7 @@ class CalibrationWizard:
                     with np.load(model_path, allow_pickle=False) as archive:
                         model = {key: archive[key] for key in archive.files}
                 self.directory, self.session, self.model = folder, session, model
-                self.frame, self.tracker = None, None
+                self.frame, self.previous_frame, self.tracker = None, None, None
                 self.job = session.get(
                     "job", {"state": "idle", "stage": "Session resumed", "percent": 0}
                 )
@@ -615,14 +729,21 @@ class CalibrationWizard:
             if action == "reprocess":
                 if not self.session.get("split_frozen") or not self.session.get("calibration"):
                     raise ValueError("Generate the first calibration before reprocessing")
-                self.session.setdefault("previous_fits", []).append({
-                    "archived_utc": utc(), "fit_directory": self.session["fit_directory"],
-                    "calibration": self.session["calibration"], "files": list(self.session["files"]),
-                    "trials": list(self.session["trials"]), "d6": self.session.get("d6"),
-                })
+                self.session.setdefault("previous_fits", []).append(
+                    {
+                        "archived_utc": utc(),
+                        "fit_directory": self.session["fit_directory"],
+                        "calibration": self.session["calibration"],
+                        "files": list(self.session["files"]),
+                        "trials": list(self.session["trials"]),
+                        "d6": self.session.get("d6"),
+                    }
+                )
                 self._save()
                 self._stage("Reprocess saved captures with the existing frozen split", 5)
-                self.worker = threading.Thread(target=self._fit, daemon=True, name="stereo-calibration")
+                self.worker = threading.Thread(
+                    target=self._fit, daemon=True, name="stereo-calibration"
+                )
                 self.worker.start()
                 return dict(self.job)
             if action == "fit":
@@ -635,14 +756,22 @@ class CalibrationWizard:
                 )
                 self.worker.start()
                 return dict(self.job)
+            if action == "recorded":
+                return self._recorded(data)
             if action == "live":
                 return self._live()
             if action == "stop-tracking":
+                if data.get("frame_id"):
+                    frame = self._frame(data, allow_previous=True)
+                    frame["tracking"] = {"state": "off"}
                 self.tracker = None
                 return {"state": "off"}
-            if action == "roi":
-                frame = self._frame(data)
-                if time.monotonic() - frame["created"] > 15:
+            if action in ("roi", "size"):
+                tracking = action == "roi"
+                frame = self._frame(data, allow_previous=not tracking)
+                if tracking and "recording_id" in frame["source"]:
+                    raise ValueError("Tracking requires live camera frames")
+                if tracking and time.monotonic() - frame["created"] > 15:
                     raise ValueError(
                         "ROI selection view is over 15 seconds old; refresh before tracking"
                     )
@@ -660,10 +789,14 @@ class CalibrationWizard:
                     raise ValueError(
                         "Draw a rectangle entirely inside the left view, minimum 12 px"
                     )
-                self.tracker = {"image": frame["views"][0], "roi": roi, "updated": time.monotonic()}
-                result = {"state": "tracking", "roi": roi}
+                self.tracker = None
+                if tracking:
+                    self.tracker = {
+                        "image": frame["views"][0], "roi": roi, "updated": time.monotonic()
+                    }
+                result = {"state": "tracking" if tracking else "frozen", "roi": roi}
                 try:
-                    if time.monotonic() - frame["created"] > 3:
+                    if tracking and time.monotonic() - frame["created"] > 3:
                         raise ValueError(
                             "ROI selected; waiting for fresh tracking frame before sizing"
                         )
@@ -675,7 +808,7 @@ class CalibrationWizard:
                 frame["tracking"] = result
                 return result
             if action == "save-view":
-                folder = self._save_view(self._frame(data), "views")
+                folder = self._save_view(self._frame(data, allow_previous=True), "views")
                 return {"directory": str(folder), "files": self._register(folder)}
             if action == "measure":
                 return self._measure(data)
@@ -699,6 +832,8 @@ class CalibrationWizard:
 
     def _measure(self, data):
         frame = self._frame(data)
+        if "recording_id" in frame["source"]:
+            raise ValueError("D6 trials require a fresh live capture")
         settings = self.session["settings"]
         if settings["medium"] != "air":
             raise ValueError(

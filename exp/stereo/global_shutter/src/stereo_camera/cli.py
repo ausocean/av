@@ -34,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     diag.add_argument("--probe-timeout-s", type=int, help="Overall timeout per Pi")
     diag.add_argument("--output", type=Path, help="New JSON report; existing files are refused")
     preview = sub.add_parser("preview", help="Local side-by-side live focus page over SSH")
+    preview.add_argument("--offline", action="store_true",
+                         help="Review saved recordings without starting SSH or cameras")
     preview.add_argument("--left-host", help="Left SSH alias")
     preview.add_argument("--right-host", help="Right SSH alias")
     preview.add_argument("--connect-timeout-s", type=int, help="SSH connection timeout")
@@ -53,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     capture.add_argument("--connect-timeout-s", type=int, help="SSH connection timeout")
     capture.add_argument("--probe-timeout-s", type=int, help=argparse.SUPPRESS)
     capture.add_argument("--output", type=Path, required=True, help="New local evidence directory")
-    capture.add_argument("--seconds", type=int, default=10, help="Acquisition window, 1–120 seconds")
+    capture.add_argument("--seconds", type=int, default=10, help="Capture window, 1–120 seconds")
     capture.add_argument("--width", type=int, default=1456, help="Even image width, 320–1456")
     capture.add_argument("--height", type=int, default=1088, help="Even image height, 240–1088")
     capture.add_argument("--shutter-us", type=int, default=6000, help="Fixed application shutter")
@@ -103,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             from stereo_camera.preview import serve_preview
 
             serve_preview(config, args.port, args.width, args.fps, args.recording_dir,
-                          external_trigger=args.external_trigger)
+                          external_trigger=args.external_trigger, offline=args.offline)
             return 0
         # Reserve the report before contacting hardware; mode x preserves old evidence.
         if args.output is not None:

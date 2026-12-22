@@ -198,8 +198,8 @@ def align_corner_order(left, right, columns):
 def fit_stereo(pairs, setup, size):
     """Fit training data only. Nominal baseline is a check, never forced scale."""
     cv, np = vision()
-    aligned = [align_corner_order(l, r, setup["board_columns"]) for l, r in pairs]
-    pairs = [(l, r) for l, r, _ in aligned]
+    aligned = [align_corner_order(*pair, setup["board_columns"]) for pair in pairs]
+    pairs = [(left, right) for left, right, _ in aligned]
     objects = [object_points(setup) for _ in pairs]
     left = [np.float32(p[0]) for p in pairs]
     right = [np.float32(p[1]) for p in pairs]
@@ -219,6 +219,21 @@ def fit_stereo(pairs, setup, size):
     )
     if not np.isfinite(rms) or not 1 <= np.linalg.norm(translation) <= 5000:
         raise ValueError("Stereo fit produced invalid geometry; inspect corner ordering and poses")
+    model = rectification_model(kl, dl, kr, dr, size, rotation, translation)
+    metrics = {
+        "left_rms_px": float(rms_l),
+        "right_rms_px": float(rms_r),
+        "stereo_rms_px": float(rms),
+        "fitted_baseline_mm": float(np.linalg.norm(translation)),
+        "nominal_baseline_mm": setup["baseline_mm"],
+        "corner_order_reversals": sum(reversed_order for _, _, reversed_order in aligned),
+    }
+    return model, metrics
+
+
+def rectification_model(kl, dl, kr, dr, size, rotation, translation):
+    """Build the same maps for a fresh fit and a portable calibration report."""
+    cv, np = vision()
     rl, rr, pl, pr, q, roi_l, roi_r = cv.stereoRectify(
         kl,
         dl,
@@ -258,15 +273,58 @@ def fit_stereo(pairs, setup, size):
             size,
             cv.CV_32FC1,
         )
-    metrics = {
-        "left_rms_px": float(rms_l),
-        "right_rms_px": float(rms_r),
-        "stereo_rms_px": float(rms),
-        "fitted_baseline_mm": float(np.linalg.norm(translation)),
-        "nominal_baseline_mm": setup["baseline_mm"],
-        "corner_order_reversals": sum(reversed_order for _, _, reversed_order in aligned),
-    }
-    return model, metrics
+    return model
+
+
+def imported_model(report):
+    """Validate the matrices in an AusOcean calibration.json before allocating maps."""
+    cv, np = vision()
+    try:
+        parameters = report["parameters"]
+        size = tuple(parameters["size"])
+        if (
+            len(size) != 2
+            or any(type(n) is not int for n in size)
+            or not 320 <= size[0] <= 1456
+            or not 240 <= size[1] <= 1088
+        ):
+            raise ValueError
+        arrays = {}
+        for key, shape in (
+            ("K1", (3, 3)),
+            ("K2", (3, 3)),
+            ("R", (3, 3)),
+            ("T", (3, 1)),
+            ("D1", (1, 5)),
+            ("D2", (1, 5)),
+            ("P1", (3, 4)),
+            ("P2", (3, 4)),
+        ):
+            value = np.asarray(parameters[key], dtype=np.float64)
+            if key.startswith("D") and value.shape == (5, 1):
+                value = value.T
+            if value.shape != shape or not np.isfinite(value).all():
+                raise ValueError
+            arrays[key] = value
+        if any(arrays[k][i, i] <= 0 for k in ("K1", "K2") for i in (0, 1)):
+            raise ValueError
+        rotation = arrays["R"]
+        if (
+            not np.allclose(rotation.T @ rotation, np.eye(3), atol=1e-6)
+            or np.linalg.det(rotation) < 0
+            or not 1 <= np.linalg.norm(arrays["T"]) <= 5000
+        ):
+            raise ValueError
+        model = rectification_model(
+            arrays["K1"], arrays["D1"], arrays["K2"], arrays["D2"], size, rotation, arrays["T"]
+        )
+        if not all(np.allclose(model[k], arrays[k]) for k in ("P1", "P2")):
+            raise ValueError
+        if not all(np.isfinite(value).all() for value in model.values()):
+            raise ValueError
+        return model
+    except (cv.error, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid or incompatible calibration.json geometry") from exc
 
 
 def heldout_errors(model, pairs):

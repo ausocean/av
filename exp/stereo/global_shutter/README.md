@@ -1,11 +1,12 @@
 # AusOcean stereo camera
 
 Incremental development for one fixed pair of Raspberry Pi IMX296 cameras.
-Current local software provides **read-only SSH diagnostics and live focus preview**. Existing Pi
-trigger source and recordings are preserved and analysed in
-[the Pi inspection](docs/pi-inspection.md). Paired capture, calibration and
-sizing workflows have not yet been implemented or hardware validated.
-See [assessment and next steps](docs/validation-status.md).
+The local workspace supports focusing, recording, calibration, live sizing
+and offline review. For first use, open [Camera setup](#live-focus-page).
+For a rig already calibrated, go to [Sizing](#sizing) or
+[recorded footage](#offline-review). See [validation status](docs/validation-status.md)
+for the limits of the hardware evidence and [Pi inspection](docs/pi-inspection.md)
+for historical trigger and recording details.
 
 ## Run diagnostics
 
@@ -91,16 +92,15 @@ Default output is 1456 × 1088 at a requested 10 fps. For a slower connection us
 `preview --width 960 --fps 8`. `--port` changes the local port. The server binds only
 to laptop loopback; it is not published or exposed to the LAN. No packages need
 installation. Each camera uses one native `rpicam-vid` MJPEG process over batch SSH,
-shared by browser clients. Without recording, only the latest frame is retained
-in memory. Local counters indicate received preview frames, not trigger IDs.
+shared by browser clients. Sizing retains the displayed pair and one adjacent
+update in memory for freezing. Local counters indicate received preview frames, not trigger IDs.
 
 ### D5 / D6 desktop wizard
 
-Select **D5 Calibration & D6 Measurement** on the preview page. The desktop
-workspace keeps the two cameras alongside a progress sidebar; it preserves their
-native image proportions rather than stretching images to a widescreen ratio.
-Small screens can scroll horizontally. The wizard reuses the preview streams;
-it does not open additional camera processes or change trigger settings.
+Open **Camera setup** for a new rig. On first use this opens automatically.
+The four steps end at **Finish & open sizing**. The browser remembers the last
+completed or loaded calibration for the same local server address. You can
+always return to setup. The workspace reuses the two preview streams.
 
 The vision functions require the optional local **vision** dependencies (NumPy
 and OpenCV). After operator approval, install into the project's virtual environment
@@ -109,16 +109,15 @@ remains available without them; wizard startup explains missing dependencies.
 The VS Code preview task uses this virtual environment. Restart an older server
 to load updated Python/HTML. Open the HTTP preview URL, not an HTML file directly.
 
-Local vision installation was approved and completed on 2026-11-21 (OpenCV 5.1.0,
-NumPy 2.5.5). All 38 offline tests pass, including the numerical vision checks.
-Both cameras now restore mode 1 at boot, and the left Pi automatically starts the
-shared trigger source. See [boot-time triggering](deployment/README.md) for the
-installed services and verified reboot evidence. **Stereo focus preview** uses
-external mode. **Stereo free-running calibration preview** requires mode 0 and
-must not be used with the current boot configuration. Run only
-one preview task at a time; both use port 8080 and own the camera streams.
+The [boot-time triggering notes](deployment/README.md) describe the configured
+external mode. Use only one preview task per port. The VS Code tasks expect
+`.venv/bin/python` in this checkout. You can also run the CLI with an existing
+Python environment containing the vision extra and `PYTHONPATH=src`.
 
-1. **Rig setup:** editable defaults are 100 mm nominal spacing, one shared clear
+1. **Focus** before housing. Check the detail at your working distance in
+   both cameras, inspect actual pixels, and lock focus. Fit the housing before
+   calibrating for use with that housing.
+2. **Rig & housing** — editable defaults are 100 mm nominal spacing, one shared clear
    acrylic flat window 5 mm thick, 5 mm lens-to-window gaps on both sides, a
    13 × 9 inner-corner checkerboard with 40 mm squares, and a 300 mm target at
    2,000 mm. Save a browser draft or create a session that locks and stores these
@@ -126,37 +125,82 @@ one preview task at a time; both use port 8080 and own the camera streams.
    Select **No port** for bare-camera calibration; material, thickness and window
    gaps become optional and are stored as null. Choosing a flat port restores
    the required window fields. Use separate sessions for port/no-port setups.
-2. **Capture board:** check full-board detection and matching physical ORIGIN
-   markers. Hold the board and rig still, explicitly choose training or held-out,
-   and capture varied poses. Default goal: 20 training pairs and at least three
-   independently captured held-out pairs. Horizontal/vertical/size/skew/roll
+3. **Capture board** — check full-board detection and matching physical ORIGIN
+   markers. Hold the board and rig still for each pose. Use **Capture this pose** or
+   enable **Save every detected pair** for automatic collection. The default
+   is manual saving. Review the retained images before fitting. Aim for 20
+   training pairs and at least three independently captured held-out pairs. Horizontal/vertical/size/skew/roll
    bars show advisory coverage for the less-covered camera. Optional tape-entered
    distances supply a separate near/working/far coverage bar (below 75%, within
    75–125%, or above 125% of the agreed test distance). Size is a distance proxy,
    not a metric range measurement. Failed attempts and their originals are retained.
-3. **Fit & validate:** freeze the split, fit OpenCV intrinsics/stereo pose, save
+4. **Calibrate** — freeze the split, fit OpenCV intrinsics/stereo pose, save
    and reload parameters/maps, and test held-out corners at native resolution.
    The progress bar reports processing stages, not an estimated completion time.
    Save guide-line rectification images and the first held-out disparity map.
    D5 geometry passes only with ≥80% corners ≤5 px vertically over ≥3 reserved
    pairs. Training coverage itself is not a pass. Nominal spacing is compared
    against estimated translation, never used to force scale.
-4. **Rectified & ROI:** start processed live views with a StereoSGBM disparity
-   image (black marks invalid/occluded matches). **Draw tracking ROI** freezes a
-   fresh selection view; drag in the left image and tracking resumes. Optical
-   flow follows textured features and stops on lost support. Displayed rectangle
-   width/height assume a roughly front-facing surface at median valid depth;
-   this is experimental projected ROI size, not semantic object segmentation or
-   a guaranteed physical object length. Mixed/invalid depth withholds size.
-   **Save rectified pair & disparity** saves original JPEGs, native rectified
-   images, processed float disparity with invalid values as NaN, preview image,
-   projections and provenance in a new evidence directory.
-5. **D6 · Three trials:** capture a fresh stationary pair, select A/B in the left
-   image and corresponding A/B in the right, confirm the independently measured
-   dimension and physical setup distance, and save the measurement. Three separate
-   captures form the acceptance run; ≥2/3 must fall within ±20%. Invalid geometry
-   and failed measurements remain recorded. Extra trials cannot replace failures
-   in the first-three run. The ROI tracker is separate from this acceptance test.
+
+### Sizing
+
+Use the toolbar to **Load** a saved session. Completed sessions go straight to
+Sizing. Unfinished sessions resume setup. Live mode checks the saved acquisition
+settings against the current preview. To transfer a complete session, copy its
+whole ID directory, including `session.json`, captures and fit folders, into the
+calibration directory without overwriting an existing session.
+
+Alternatively choose **Import** and select an AusOcean `fit-*/calibration.json`
+from a previous fit. Check the physical setup, medium, camera order and rotation
+before confirming. The server rebuilds rectification maps, checks the stored
+projections and creates a separate sizing session. A legacy report without
+acquisition metadata uses the current launch settings. An imported report alone
+does not supply the reserved captures for D5, reprocessing or D6 acceptance.
+
+1. Select **Live cameras** and **Start live**, or select a recording. Drag a
+   rectangle in the rectified left image. The displayed pair freezes. Draw again
+   on the same image at any time or resume live updates with **Start live**.
+2. Read projected width, height and median depth in mm, plus valid pixel support.
+   Use a textured, approximately front-facing surface. The ROI covers the drawn
+   box, including any background. Mixed or insufficient disparity withholds size.
+   Black disparity pixels indicate rejected matches.
+3. For live optical tracking, select **Track ROI** and draw within 15 seconds.
+   Tracking resumes automatically. Use **Stop tracking** to clear it.
+4. **Save view** preserves raw JPEGs, native rectified images, disparity preview,
+   float disparity (NaN for invalid pixels), projections and provenance. The
+   selected box, result or depth error are in `views/<id>/view.json`.
+   **Export ZIP** includes the complete session.
+
+### Offline review
+
+Start **Stereo offline sizing** in VS Code, or use the following command for
+the external-trigger rig. This starts no SSH processes and needs no cameras.
+
+```bash
+PYTHONPATH=src python -m stereo_camera.cli preview --offline --external-trigger --fps 30
+```
+
+Open **http://127.0.0.1:8080**, load the matching calibration, then choose
+**Recordings → Open in sizing**. Use the slider, previous/next controls or left
+frame number. **Right offset** adds a signed number of frames to the left index.
+Check both images visually. A fixed offset cannot correct arbitrary missing frames
+or verify event identity. Saved views retain both indices and image hashes.
+
+Review uses the recording's original numbered JPEGs and manifest, independent
+of MP4 export. Keep these on disk or unpack the frames ZIP into a new
+`results/recordings/<recording-id>/` directory. Standalone MP4 files are not
+review inputs. Resolution, camera order, rotation and trigger mode must match.
+Older recordings without orientation metadata cannot be verified for sizing.
+Check that focus, housing and medium still match the chosen calibration.
+
+### D6 trials
+
+Select **D6 trials** with a validated above-water session. Capture a fresh
+stationary pair, select A/B in the left image and corresponding A/B in the right,
+confirm the independently measured dimension and distance, and save. Three
+separate attempts form the acceptance run. At least two must fall within ±20%.
+Failures remain recorded. Extra trials cannot replace failed attempts.
+Recorded frames and ROI measurements cannot be submitted as D6 trials.
 
 Sessions live under `results/calibration/` (alongside the configured recordings
 directory). Each uses a unique ID; fitting freezes roles. Resume reloads saved
@@ -181,7 +225,7 @@ explicitly when finished.
 
 ### Record and download
 
-Select **Record both cameras**, then **Stop recording**. When export finishes,
+Select **Record both**, then **Stop**. When export finishes, open **Recordings** and
 download the left/right **MP4 videos** or **all frames (ZIP)** from the session
 listed on the page. The ZIP contains every received original JPEG in numbered
 left/right folders, plus a manifest and a JSONL frame log. Current single-frame

@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -46,14 +46,14 @@ class RecordingManager:
         with self.lock:
             if self.current and self.current["state"] in ("recording", "exporting"):
                 raise ValueError("Stop the current recording and wait for its exports first")
-            session_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
+            session_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
             directory = self.root / session_id
             directory.mkdir(parents=True, exist_ok=False)
             for side in self.hosts:
                 (directory / side).mkdir()
             self.current = {
                 "id": session_id, "state": "recording",
-                "started_utc": datetime.now(timezone.utc).isoformat(),
+                "started_utc": datetime.now(UTC).isoformat(),
                 "hosts": self.hosts, "requested_fps": self.fps,
                 "frames": dict.fromkeys(self.hosts, 0), "error": "",
                 "videos": [], "frames_zip": False,
@@ -99,7 +99,7 @@ class RecordingManager:
                     output.write(frame)
                 record = {
                     "side": side, "file": relative, "preview_sequence": sequence,
-                    "arrival_utc": datetime.now(timezone.utc).isoformat(),
+                    "arrival_utc": datetime.now(UTC).isoformat(),
                     "elapsed_s": time.monotonic() - self.started,
                 }
                 with (directory / "frames.jsonl").open("a", encoding="utf-8") as output:
@@ -123,7 +123,7 @@ class RecordingManager:
                 self.current["state"] == "error" and "stopped_utc" not in self.current
             ):
                 self.current["state"] = "exporting"
-                self.current["stopped_utc"] = datetime.now(timezone.utc).isoformat()
+                self.current["stopped_utc"] = datetime.now(UTC).isoformat()
                 self.current["duration_s"] = time.monotonic() - self.started
                 self._save()
                 self.worker = threading.Thread(target=self._export, daemon=False)
@@ -135,7 +135,7 @@ class RecordingManager:
             self._write_exports()
         except OSError as exc:
             with self.lock:
-                self.current.update(state="error", error=f"Export failed: {exc}; raw files retained")
+                self.current.update(state="error", error=f"Export failed: {exc}. Raw files kept")
                 try:
                     self._save()
                 except OSError:
@@ -187,7 +187,7 @@ class RecordingManager:
                 self._save()
         except OSError as exc:
             with self.lock:
-                self.current.update(state="error", error=f"{self.current['error']} ZIP export: {exc}")
+                self.current.update(state="error", error=f"{self.current['error']} ZIP: {exc}")
                 self._save()
         LOGGER.info("Recording export finished: %s", session["id"])
 
@@ -196,17 +196,47 @@ class RecordingManager:
         with self.lock:
             sessions = []
             if self.root.exists():
-                for path in sorted(self.root.glob("*/manifest.json"), reverse=True)[:20]:
+                for path in sorted(self.root.glob("*/manifest.json"), reverse=True):
                     try:
                         item = json.loads(path.read_text(encoding="utf-8"))
                         if self.current and item["id"] == self.current["id"]:
                             item = dict(self.current)
                         elif item["state"] in ("recording", "exporting"):
-                            item.update(state="interrupted", error="Server stopped; raw files retained")
+                            item.update(state="interrupted", error="Server stopped. Raw files kept")
                         sessions.append(item)
                     except (OSError, ValueError, KeyError):
                         LOGGER.warning("Cannot read recording manifest %s", path)
             return {"current": self.current, "sessions": sessions}
+
+    def read_pair(self, session_id, left, right, acquisition):
+        """Read original JPEGs by independent 1-based indices, never by supplied paths."""
+        if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
+            raise ValueError("Invalid recording ID")
+        folder = self.root / session_id
+        if folder.is_symlink() or (folder / "manifest.json").is_symlink():
+            raise ValueError("Invalid recording path")
+        manifest = json.loads((folder / "manifest.json").read_text())
+        if manifest["id"] != session_id or manifest["state"] not in ("ready", "error"):
+            raise ValueError("Select a finished recording")
+        mode = manifest.get("acquisition", {})
+        if (
+            mode.get("rotation_degrees") not in (0, 180)
+            or mode["rotation_degrees"] != acquisition.get("rotation_degrees")
+            or manifest.get("hosts") != acquisition.get("hosts")
+            or mode.get("trigger_mode") != int(acquisition["external_trigger"])
+        ):
+            raise ValueError(
+                "Recording camera order, rotation or trigger mode differs or is unknown"
+            )
+        raw = {}
+        for side, index in (("left", left), ("right", right)):
+            if type(index) is not int or not 1 <= index <= manifest["frames"][side]:
+                raise ValueError(f"Invalid {side} frame number")
+            path = folder / side / f"frame-{index:06d}.jpg"
+            if not path.resolve().is_relative_to(folder):
+                raise ValueError("Invalid recording frame path")
+            raw[side] = path.read_bytes()
+        return raw, manifest
 
     def download(self, session_id: str, name: str) -> Path:
         """Resolve only completed, allowlisted downloads beneath this output root.
@@ -221,7 +251,8 @@ class RecordingManager:
         Raises:
             ValueError: If the request is invalid or the export is not ready.
         """
-        if not SESSION_ID.fullmatch(session_id) or name not in ("frames.zip", "left.mp4", "right.mp4"):
+        allowed = ("frames.zip", "left.mp4", "right.mp4")
+        if not SESSION_ID.fullmatch(session_id) or name not in allowed:
             raise ValueError("Invalid recording download")
         with self.lock:
             if self.current and self.current["id"] == session_id:
