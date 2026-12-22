@@ -10,31 +10,16 @@
   </head>
   <body>
     <header>
-      <strong class="brand"><svg viewBox="0 0 34 20" width="34" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="1" y="2" width="32" height="16" rx="3"/><circle cx="9" cy="10" r="4"/><circle cx="25" cy="10" r="4"/></svg>AusOcean Stereo</strong>
-      <nav aria-label="Workspace">
-        <button data-go="3">Sizing</button>
-        <button data-go="5">Recordings</button>
-        <button data-go="4">D6 trials</button>
-        <button id="setup-tab">Camera setup</button>
-      </nav>
-      <div class="actions library">
-        <select id="sessions" aria-label="Saved calibrations and unfinished sessions"><option value="">Saved calibrations…</option></select>
-        <button id="load-session">Load</button>
-        <button id="import">Import…</button>
-      </div>
+      <strong class="brand">AusOcean Stereo</strong>
     </header>
     <div class="strip">
       <span id="mode"></span>
-      <span data-feed="left">Left</span><span data-feed="right">Right</span>
-      <div class="actions recorder">
-        <span id="record-status" role="status"></span>
-        <button id="record" disabled>Record both</button>
-        <button id="stop" disabled>Stop</button>
-      </div>
+      <span data-feed="left">Left</span>
+      <span data-feed="right">Right</span>
     </div>
     <dialog id="import-dialog">
       <h2>Import calibration for sizing</h2>
-      <p>Choose a saved AusOcean <b>calibration.json</b> from a fit directory. For full trial and capture history, load the original session instead.</p>
+      <p>Choose an AusOcean <b>calibration.json</b> saved by this app.</p>
       <input id="report" type="file" accept=".json,application/json">
       <p id="report-info"></p>
       <label class="check"><input type="checkbox" id="confirm-import">Camera order, rotation, optics, housing and medium match the images I’ll measure.</label>
@@ -44,17 +29,36 @@
       </div>
     </dialog>
     <main>
-      <nav id="steps" aria-label="Camera setup">
-        <button data-go="-1">1 &nbsp; Focus</button>
-        <button data-go="0">2 &nbsp; Rig &amp; housing</button>
-        <button data-go="1">3 &nbsp; Capture board</button>
-        <button data-go="2">4 &nbsp; Calibrate</button>
-      </nav>
-      <div id="message" role="status">
-      </div>
+      <div id="message" role="status"></div>
       <div id="workspace">
         <div class="content">
-          <section data-page="-1">
+          <section data-page="start">
+            <h1 tabindex="-1">Start sizing</h1>
+            <div class="start-options">
+              <section class="start-option">
+                <h2>Load a calibration</h2>
+                <p>Use a calibration that matches your camera positions, focus, housing and medium. Select an unfinished session to pick up where you left off.</p>
+                <label for="sessions">Saved sessions</label>
+                <select id="sessions" disabled><option value="">Checking for saved sessions…</option></select>
+                <div class="actions">
+                  <button class="primary" id="load-session" disabled>Load calibration</button>
+                  <button id="import" disabled>Import calibration file…</button>
+                </div>
+              </section>
+              <section class="start-option" id="new-setup-choice">
+                <h2>Set up cameras</h2>
+                <p>Focus both cameras, fit the housing, and capture a checkerboard to calibrate the rig.</p>
+                <button class="primary" id="begin-setup" data-go="focus" disabled>Start camera setup</button>
+              </section>
+            </div>
+            <div class="actions">
+              <button id="return-sizing" data-go="sizing" hidden>Return to sizing</button>
+            </div>
+          </section>
+          <section data-page="focus" hidden>
+            <p class="step-number">Step 1 of 4</p>
+            <h1 tabindex="-1">Focus the cameras</h1>
+            <p>Place a detailed target at your working distance. Check each image at actual pixels and adjust the lens manually until fine edges are sharp.</p>
             <div class="actions toolbar">
               <button data-view="both" aria-pressed="true">Side by side</button>
               <button data-view="left" aria-pressed="false">Focus left</button>
@@ -79,16 +83,22 @@
               </div>
             </div>
             <p id="stream-info"></p>
+            <p>Check both views together and lock focus before installing the cameras in the housing.</p>
+            <div class="actions wizard-actions">
+              <button data-go="start">Back</button>
+              <button class="primary" data-go="rig">Continue to rig &amp; housing</button>
+            </div>
           </section>
-          <section data-page="0" hidden>
-            <h2>Rig &amp; housing</h2>
-            <p>Lock focus first. Fit the cameras in their final positions, then calibrate in the medium you’ll use for sizing. Create a new session after any optical or geometry change.</p>
+          <section data-page="rig" hidden>
+            <p class="step-number">Step 2 of 4</p>
+            <h1 tabindex="-1">Configure the rig</h1>
+            <p>Place the cameras in their final positions. Choose the housing and medium you’ll use for sizing.</p>
             <form id="setup">
               <fieldset>
                 <legend>Rig and housing</legend>
                 <div class="fields">
                   <label>Nominal camera spacing · mm<input name="baseline_mm" type="number" value="100" min="1" max="2000" step="any" required></label>
-                  <label>Medium<select name="medium"><option value="air">Air · above-water acceptance</option><option value="freshwater">Fresh water · exploratory wet fit</option><option value="saltwater">Salt water · exploratory wet fit</option></select></label>
+                  <label>Medium<select name="medium"><option value="air">Air</option><option value="freshwater">Fresh water</option><option value="saltwater">Salt water</option></select></label>
                   <label>Port layout<select name="port_layout"><option value="none">No port</option><option value="shared" selected>One shared flat window</option><option value="separate">Separate flat ports</option></select></label>
                   <label>Port material<input name="port_material" value="clear acrylic" maxlength="120" required></label>
                   <label>Port thickness · mm<input name="port_thickness_mm" type="number" value="5" min="0.1" max="100" step="any" required></label>
@@ -107,27 +117,27 @@
                 <label class="check"><input name="reverse_right" type="checkbox">Reverse right corner ordering (only if yellow ORIGIN markers identify opposite physical corners)</label><small id="board-dimensions">13 × 9 corners = 117 points; 480 × 320 mm inner-corner span. Include the full board with a clear border in both views.</small>
               </fieldset>
               <fieldset>
-                <legend>D6 target and processing</legend>
+                <legend>Sizing settings</legend>
                 <div class="fields">
-                  <label>Known target dimension · mm<input name="known_dimension_mm" type="number" value="300" min="0.1" max="100000" step="any" required></label>
-                  <label>Agreed test distance · mm<input name="test_distance_mm" type="number" value="2000" min="1" max="100000" step="any" required></label>
+                  <label>Working distance · mm<input name="test_distance_mm" type="number" value="2000" min="1" max="100000" step="any" required></label>
                   <label>Live processing width · px<input name="processing_width" type="number" value="960" min="320" max="1456" required></label>
                   <label>Disparity search range · px<input name="num_disparities" type="number" value="128" min="16" max="256" step="16" required></label>
                   <label>SGBM block size · odd px<input name="block_size" type="number" value="5" min="3" max="15" step="2" required></label>
                 </div>
               </fieldset>
-              <label>Setup / target / distance-reference notes<textarea name="notes" rows="2" maxlength="4000" placeholder="Known-size target, independent measurement method, distance reference, locked focus and housing conditions"></textarea></label>
+              <label>Setup notes<textarea name="notes" rows="2" maxlength="4000" placeholder="Record any focus, housing or working distance details"></textarea></label>
               <p class="notice">The fit estimates camera spacing. Port dimensions are metadata only. Wet fits approximate refraction and need independent checks.</p>
-              <div class="actions">
-                <button class="primary" type="submit" id="new-session">Create session &amp; continue</button>
-                <button type="button" data-go="-1">Back</button>
+              <div class="actions wizard-actions">
+                <button type="button" data-go="focus">Back</button>
                 <button type="button" id="save-draft">Save setup draft</button>
+                <button class="primary" type="submit" id="new-session">Create session &amp; continue</button>
               </div>
             </form>
           </section>
-          <section data-page="1" hidden>
+          <section data-page="capture" hidden>
+            <p class="step-number">Step 3 of 4</p>
+            <h1 id="capture-heading" tabindex="-1">Capture checkerboard poses</h1>
             <div id="live-capture">
-              <h2>Capture checkerboard poses</h2>
               <p>Move the board between shots: left/right, high/low, near/far, tilted and rolled. <span id="capture-motion-guidance">Hold it still before capture.</span> Yellow ORIGIN labels must mark the same physical corner.</p>
               <div class="views">
                 <div class="view">
@@ -148,16 +158,10 @@
                 <label class="inline">Tape distance (mm)<input id="capture-distance" type="number" min="1" max="100000" step="any" placeholder="Optional"></label>
                 <label class="check" id="stationary-confirmation"><input id="stationary" type="checkbox">Board and rig are stationary.</label>
                 <button class="primary" id="capture">Capture this pose</button>
-                <button data-go="0">Back</button>
-                <button data-go="2">Next →</button>
               </div>
               <details>
                 <summary>Automatic capture &amp; coverage</summary>
                 <p>When enabled, automatic saving checks roughly every two seconds and saves the exact pair with detected corners. Turn off “Save every detected pair” to pause saving. Fitting reserves 10% for validation, with a minimum of three pairs. Repeated frames are skipped; the session limit is 150 captures. Bars describe saved training samples in the less-covered camera. Size is an apparent-distance proxy; tilt is projective skew, not measured degrees. Tape distances are optional operator evidence. Coverage is guidance, not an acceptance test or automatic rejection rule.</p></details>
-            </div>
-            <div id="saved-capture-heading" hidden>
-              <h2>Review saved checkerboards</h2>
-              <button data-go="2">Calibrate &amp; validate</button>
             </div>
             <details id="gallery-panel">
               <summary>Review and delete captured pairs</summary>
@@ -175,10 +179,15 @@
               <summary>Capture attempts (including failures)</summary>
               <div id="capture-history" class="history">
               </div></details>
+            <div class="actions wizard-actions">
+              <button id="capture-back" data-go="rig">Back</button>
+              <button class="primary" id="continue-fit" data-go="fit">Continue to calibration</button>
+            </div>
           </section>
-          <section data-page="2" hidden>
-            <h2>Calibrate &amp; validate</h2>
-            <p id="split-description">A random 10% of retained pairs (rounded up, minimum three) is reserved before fitting. The remaining training set estimates intrinsics and stereo pose. Reserved images are used only to test rectification. Calibration parameters and maps are saved and reloaded before the held-out test. Raw files and failed attempts are retained.</p>
+          <section data-page="fit" hidden>
+            <p class="step-number">Step 4 of 4</p>
+            <h1 tabindex="-1">Calibrate &amp; validate</h1>
+            <p id="split-description">Generate the calibration from your saved poses. The app reserves 10% of pairs, with a minimum of three, to check how well the images align after rectification.</p>
             <div class="actions">
               <button class="primary" id="fit">Generate calibration</button>
               <button id="reprocess">Reprocess saved captures</button>
@@ -191,13 +200,17 @@
             <img id="fit-image" alt="Saved rectification with horizontal epipolar guide lines" hidden>
             <div id="files" class="files">
             </div>
-            <div class="actions">
-              <button data-go="1">Back</button>
-              <button class="primary" id="finish" disabled>Finish &amp; open sizing →</button>
+            <p class="notice">The alignment check passes when at least 80% of corners in the reserved pairs line up vertically within 5 pixels.</p>
+            <div class="actions wizard-actions">
+              <button id="fit-back" data-go="capture">Back</button>
+              <button class="primary" id="finish" disabled>Finish &amp; open sizing</button>
             </div>
-            <p class="notice">D5 geometry requires ≥3 held-out pairs and ≥80% of their corresponding corners within 5 px vertically. An OpenCV fit or green coverage bars alone is not a pass. D3 event association remains separately unverified.</p>
           </section>
-          <section data-page="3" hidden>
+          <section data-page="sizing" hidden>
+            <div class="section-heading">
+              <h1 tabindex="-1">Sizing</h1>
+              <button data-go="start">Change calibration</button>
+            </div>
             <div class="actions toolbar">
               <label class="inline">Source <select id="source"><option value="">Live cameras</option></select></label>
               <button class="primary" id="start-live">Start live</button>
@@ -206,14 +219,27 @@
               <button id="stop-tracking">Stop tracking</button>
               <button id="save-view">Save view</button>
             </div>
+            <section id="recording-panel" aria-label="Recordings">
+              <div class="actions" id="record-controls">
+                <button id="record" disabled>Record both cameras</button>
+                <button id="stop" disabled>Stop recording</button>
+                <span id="record-status" role="status"></span>
+              </div>
+              <details id="recording-library">
+                <summary>Saved recordings &amp; downloads</summary>
+                <p>Use <b>Open in sizing</b> to step through a finished recording. Stop an active recording to prepare its downloads.</p>
+                <div id="recordings"></div>
+                <p id="current-jpegs"><a href="/left.jpg" download="left-current.jpg">Download current left JPEG</a> · <a href="/right.jpg" download="right-current.jpg">Download current right JPEG</a></p>
+              </details>
+            </section>
             <div id="playback" class="actions" hidden>
               <button id="prev" aria-label="Previous frame">◀</button>
               <input id="seek" type="range" min="1" value="1" aria-label="Seek recording">
               <button id="next" aria-label="Next frame">▶</button>
-              <label class="inline">Left <input type="number" id="index" min="1" value="1"></label>
+              <label class="inline">Left frame <input type="number" id="index" min="1" value="1"></label>
               <label class="inline">Right offset <input type="number" id="offset" value="0"></label>
               <span id="indices"></span>
-              <small>Check both frames visually. Index alignment is unverified.</small>
+              <small>Adjust the right offset until both views show the same moment. Frame numbers alone cannot verify synchronisation.</small>
             </div>
             <div class="views" id="sizing-views">
               <div class="view">
@@ -234,56 +260,8 @@
               <small>Black pixels lack a valid match. Colour shows disparity, not confidence.</small>
             </details>
           </section>
-          <section data-page="4" hidden>
-            <h2>D6 above-water known-size test</h2>
-            <p class="notice" id="trial-requirement">Saving D6 trials requires live cameras and an above-water calibration with a held-out PASS. Use Sizing for recordings and wet fits.</p>
-            <p id="test-instruction">Use the stationary 300 mm target at the agreed 2,000 mm distance. Freeze a fresh pair for each trial. Click endpoint A then B in the left view, then A then B in the right view. Manual correspondence is the scoped acceptance method.</p>
-            <div class="actions">
-              <button class="primary" id="freeze-trial">Capture a fresh trial pair</button>
-              <button id="clear-points">Clear endpoints</button>
-            </div>
-            <div class="views">
-              <div class="view">
-                <div class="caption">Left · A, then B</div>
-                <canvas id="trial-left" width="960" height="718" tabindex="0" aria-label="Choose endpoints A and B in left image"></canvas>
-              </div>
-              <div class="view">
-                <div class="caption">Right · corresponding A, then B</div>
-                <canvas id="trial-right" width="960" height="718" tabindex="0" aria-label="Choose endpoints A and B in right image"></canvas>
-              </div>
-            </div>
-            <label class="check"><input id="trial-stationary" type="checkbox">Target is stationary above water, its dimension independently measured, and the agreed distance verified physically.</label>
-            <div class="actions">
-              <button class="primary" id="measure">Save measured trial</button><span id="point-count">Select 4 endpoints</span>
-            </div>
-            <div id="trial-summary">
-            </div>
-            <table><thead><tr><th>Attempt</th><th>Length</th><th>Known</th><th>Error</th><th>Status</th></tr></thead><tbody id="trials"></tbody></table>
-            <p>Acceptance uses the first three separately captured attempts: at least two must be within ±20%. Failed reconstruction is retained as FAIL. Reusing a capture is refused. Additional attempts are retained as exploratory; they do not replace failed acceptance trials.</p>
-            <div class="actions">
-              <button id="export-trials">Download full evidence ZIP</button>
-            </div>
-          </section>
-          <section data-page="5" hidden>
-            <h2>Recordings</h2>
-            <p>Record both feeds from the toolbar. Open a finished recording in Sizing to inspect original frames, or download the videos and frame archive below.</p>
-            <div id="recordings">
-            </div>
-            <p>Frame numbers count received images. MP4 playback uses the requested frame rate. The ZIP includes original JPEGs, the manifest and laptop arrival log.</p>
-          </section>
         </div>
-        <aside>
-          <section id="focus-guide">
-            <h2>Focus before housing</h2>
-            <ol>
-              <li>Place a detailed target at the working distance in both views.</li>
-              <li>Select each camera and check fine edges at <b>Actual pixels</b>. Adjust the lens manually.</li>
-              <li>Check both views together. Lock focus before fitting the housing.</li>
-            </ol>
-            <button class="primary wide" data-go="0">Next · Rig &amp; housing →</button>
-            <h3>Already calibrated?</h3>
-            <p>Load a saved session or import a calibration report from the toolbar.</p>
-          </section>
+        <aside id="sidebar" hidden>
           <section id="size-guide" hidden>
             <h2>ROI measurement</h2>
             <dl>
@@ -320,20 +298,10 @@
               <button id="review-calibration">Review calibration</button>
               <button id="download-session">Export ZIP</button>
             </div>
-            <details>
-              <summary>Acceptance &amp; references</summary>
-              <p>D5 requires ≥80% of corners within 5 px. D6 requires ≥2 of 3 attempts within ±20%. Document pool attempts separately.</p>
-              <p><a href="https://mdskiel.github.io/calibmar_documentation/should_i_calibrate_my_housing.html" target="_blank" rel="noopener">Flat-port refraction</a> · <a href="https://docs.opencv.org/4.x/d2/d85/classcv_1_1StereoSGBM.html" target="_blank" rel="noopener">StereoSGBM</a></p>
-            </details>
-          </section>
-          <section id="record-guide" hidden>
-            <h2>Recording controls</h2>
-            <p>Changing tools or closing the browser leaves recording running. Use Stop to finish exporting.</p>
-            <p><a href="/left.jpg" download="left-current.jpg">Current left JPEG</a> · <a href="/right.jpg" download="right-current.jpg">Current right JPEG</a></p>
           </section>
         </aside>
       </div>
     </main>
-    <footer><span id="connection"></span><span>D3 association BLOCKED · Frame indices and arrival times do not verify synchronisation.</span><span>Ctrl+C in terminal to stop server</span></footer>
+    <footer><span id="connection"></span><span>Frame synchronisation is unverified.</span><span>Ctrl+C in terminal to stop server</span></footer>
   </body>
 </html>

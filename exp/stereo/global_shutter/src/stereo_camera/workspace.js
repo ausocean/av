@@ -1,7 +1,7 @@
 'use strict';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-let step = 0, statusData = null, busy = false, inspectionBusy = false, live = false, livePending = null, currentFrame = null, trialFrame = null;
-let points = { left: [], right: [] }, viewImages = {}, drag = null, currentROI = null;
+let page = 'start', statusData = null, busy = false, inspectionBusy = false, live = false;
+let livePending = null, currentFrame = null, leftImage = null, drag = null, currentROI = null;
 const setup = $('#setup'), message = $('#message');
 const splitDescription = $('#split-description').textContent;
 
@@ -35,39 +35,32 @@ const sides = ['left', 'right'];
 // Discard responses that arrive after navigation, freezing or seeking.
 let generation = 0, recordings = [], recordingBusy = false, bothLive = false;
 
-function go(index) {
+function go(destination) {
   if (live || trackingSelection) {
     freeze();
     request('stop-tracking', {}).catch(() => { });
   }
   generation++;
   drag = null;
-  step = index;
-  const wizard = index <= 2;
-  for (const page of $$('[data-page]'))
-    page.hidden = Number(page.dataset.page) !== index;
-  for (const button of $$('nav button')) {
-    const active = button.id === 'setup-tab' ? wizard : Number(button.dataset.go) === index;
-    if (active)
-      button.setAttribute('aria-current', button.closest('#steps') ? 'step' : 'page');
-    else
-      button.removeAttribute('aria-current');
-  }
-  $('#steps').hidden = !wizard;
-  $('#focus-guide').hidden = index !== -1;
-  $('#size-guide').hidden = index !== 3;
-  $('#record-guide').hidden = index !== 5;
-  $('#session-panel').hidden = index === -1 || index === 5;
-  $('#coverage').hidden = index !== 1 && index !== 2;
-  $('#review-calibration').hidden = index === 2;
-  $('#auto-inspect').checked = index === 1 && !statusData?.offline &&
-    !statusData?.session?.fit_directory && !statusData?.session?.review_source &&
-    !$('#gallery-panel').open;
-  if (index !== 1)
+  page = destination;
+  for (const section of $$('[data-page]'))
+    section.hidden = section.dataset.page !== page;
+
+  const sizing = page === 'sizing';
+  const showCoverage = page === 'capture' || page === 'fit';
+  $('#size-guide').hidden = !sizing;
+  $('#session-panel').hidden = !sizing && !showCoverage;
+  $('#sidebar').hidden = !sizing && !showCoverage;
+  $('#coverage').hidden = !showCoverage;
+  $('#review-calibration').hidden = !sizing;
+  $('#auto-inspect').checked = page === 'capture' && !$('#live-capture').hidden &&
+    !statusData.session.split_frozen && !$('#gallery-panel').open;
+  if (page !== 'capture')
     $('#auto-save').checked = false;
+
   for (const side of sides) {
     const img = $('#' + side + ' img');
-    if (index === -1 && !statusData?.offline)
+    if (page === 'focus')
       img.src = '/' + side + '.mjpg';
     else
       img.removeAttribute('src');
@@ -75,42 +68,24 @@ function go(index) {
   notice('');
   if ($('#auto-inspect').checked)
     inspect();
-  if (index === 3) {
+  if (sizing) {
     controls();
     if (!currentFrame && source.value)
       seek();
   }
-  if (index === 4 && currentFrame)
-    resetView();
-  if (index === 3 && trialFrame)
-    clearTrial();
   window.scrollTo(0, 0);
+  $(`[data-page="${page}"] h1`).focus({ preventScroll: true });
 }
 for (const button of $$('[data-go]'))
-  button.onclick = () => go(Number(button.dataset.go));
-for (const nav of $$('nav')) {
-  nav.onkeydown = event => {
-    const buttons = [...nav.querySelectorAll('button:enabled')];
-    const at = buttons.indexOf(event.target), count = buttons.length;
-    const next = {
-      ArrowRight: (at + 1) % count, ArrowLeft: (at + count - 1) % count,
-      Home: 0, End: count - 1
-    }[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    buttons[next].click();
-    buttons[next].focus();
-  };
-}
-$('#setup-tab').onclick = () => go(-1);
-$('#review-calibration').onclick = () => go(2);
+  button.onclick = () => go(button.dataset.go);
+$('#review-calibration').onclick = () => go('fit');
 
 function finish() {
   try {
     localStorage.setItem('ausocean.calibration', statusData.session.id);
   }
   catch { }
-  go(3);
+  go('sizing');
 }
 $('#finish').onclick = finish;
 
@@ -118,8 +93,8 @@ async function openSession(id) {
   try {
     await action('load', { id });
     resetView();
-    clearTrial();
-    await refresh();
+    if (!await refresh())
+      return;
     if (statusData.calibration_loaded)
       finish();
     else
@@ -134,7 +109,7 @@ function openCaptureSession() {
   const session = statusData.session;
   if (session.review_source && !session.split_frozen)
     $('#gallery-panel').open = true;
-  go(session.split_frozen ? 2 : 1);
+  go(session.split_frozen ? 'fit' : 'capture');
 }
 
 $('#load-session').onclick = () => openSession($('#sessions').value);
@@ -170,8 +145,8 @@ $('#do-import').onclick = async () => {
   $('#import-dialog').close();
   try {
     await action('import', { report, confirmed: $('#confirm-import').checked });
-    await refresh();
-    finish();
+    if (await refresh())
+      finish();
   }
   catch (e) {
     notice(e.message, true);
@@ -242,8 +217,9 @@ setup.onsubmit = async (e) => {
   e.preventDefault();
   try {
     await action('new', { settings: settings() });
-    await refresh();
-    go(1);
+    if (!await refresh())
+      return;
+    go('capture');
     notice('Session created. Check both ORIGIN markers before capturing poses.');
   }
   catch (e) {
@@ -251,25 +227,13 @@ setup.onsubmit = async (e) => {
   }
 };
 
-function clearTrial() {
-  trialFrame = null;
-  for (const side of sides) {
-    delete viewImages['trial-' + side];
-    const canvas = $('#trial-' + side);
-    canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
-  }
-  $('#trial-stationary').checked = false;
-  $('#point-count').textContent = 'Select 4 endpoints';
-}
-
 function renderStatus(data) {
   const s = data.session, c = s?.coverage;
   const changed = statusData?.session?.id !== s?.id || statusData?.session?.fit_directory !== s?.fit_directory;
   statusData = data;
   if (changed) {
     resetView();
-    clearTrial();
-    viewImages = {};
+    leftImage = null;
     for (const side of sides)
       $('#board-' + side).hidden = true;
     $('#stationary').checked = false;
@@ -287,14 +251,12 @@ function renderStatus(data) {
   $('#download-session').disabled = !s || running;
   $('#review-calibration').disabled = !s;
   $('#coverage').classList.toggle('hidden', !!s?.imported);
-  $('#trial-requirement').hidden = loaded && s.settings.medium === 'air' && s.calibration.validation.status === 'PASS' && !data.offline;
-  $('#setup-tab').disabled = data.offline;
+  $('#return-sizing').hidden = !loaded;
+  $('#new-setup-choice').hidden = data.offline;
+  $('#begin-setup').disabled = running;
   $('#inspect').disabled = $('#auto-inspect').disabled = !s || data.offline;
   $('#import').disabled = !data.dependencies.available || running;
-  for (const button of $$('#steps button')) {
-    const page = Number(button.dataset.go);
-    button.disabled = running && page !== 2 || page >= 1 && !s || page < 1 && data.offline;
-  }
+  $('#record-controls').hidden = $('#current-jpegs').hidden = data.offline;
   controls();
   const external = data.acquisition?.external_trigger === true;
   $('#stationary-confirmation').style.display = external ? 'none' : '';
@@ -305,21 +267,30 @@ function renderStatus(data) {
     notice(data.dependencies.error, true);
   const choices = $('#sessions');
   const selected = changed ? s?.id : choices.value;
-  choices.replaceChildren(new Option('Saved calibrations…', ''));
+  choices.disabled = !data.sessions.length || running;
+  const prompt = data.sessions.length ? 'Select a session…' : 'No saved sessions';
+  choices.replaceChildren(new Option(prompt, ''));
   for (const item of data.sessions) {
     const state = item.review_copy ? 'review copy' : item.fitted ? item.validation : 'unfinished';
     choices.add(new Option([item.medium, item.id, item.size?.join('×'), state].filter(Boolean).join(' · '), item.id));
   }
   choices.value = selected || '';
-  choices.onchange = () => $('#load-session').disabled = !choices.value || running;
+  choices.onchange = () => {
+    const selected = data.sessions.find(item => item.id === choices.value);
+    $('#load-session').disabled = !selected || running || !data.dependencies.available;
+    $('#load-session').textContent = selected && !selected.fitted ? 'Resume setup' : 'Load calibration';
+  };
   choices.onchange();
   // The random split reserves at least three or ten percent, rounded up.
   const goal = s?.settings.training_goal || 20;
   const required = Math.max(goal + 3, Math.ceil(goal / 0.9));
   const reserved = Math.max(3, Math.ceil((s?.pairs.length || 0) * 0.1));
   const reviewCopy = !!s?.review_source;
-  $('#live-capture').hidden = reviewCopy;
-  $('#saved-capture-heading').hidden = !reviewCopy;
+  const savedCaptures = reviewCopy || !!s?.fit_directory || data.offline;
+  $('#live-capture').hidden = savedCaptures;
+  $('#capture-heading').textContent = savedCaptures ? 'Review saved checkerboards' : 'Capture checkerboard poses';
+  $('#capture-back').dataset.go = savedCaptures ? 'start' : 'rig';
+  $('#fit-back').dataset.go = s?.imported ? 'start' : 'capture';
   $('#capture-gallery').classList.toggle('review-copy', reviewCopy);
   const assigned = !!s?.split_frozen || reviewCopy;
   $('#count-label').textContent = assigned ? 'Training' : 'Retained';
@@ -361,10 +332,8 @@ function renderStatus(data) {
     $('#auto-save').checked = false;
   $('#reprocess').disabled = !loaded || !s?.split_frozen;
   $('#fit').disabled = !s || data.calibration_loaded || running || !c || !canFit;
-  $('#measure').disabled = !$('#trial-requirement').hidden;
-  $('#freeze-trial').disabled = !loaded || data.offline;
-  for (const id of ['export', 'export-trials'])
-    $('#' + id).disabled = !s || data.job.state === 'running';
+  $('#continue-fit').disabled = running || !(canFit || frozen);
+  $('#export').disabled = !s || running;
   $('#capture-hint').textContent = reviewCopy ? `Review copy of ${s.review_source.id}. Keep ${goal} training and at least three held-out pairs to fit.` : !s ? 'Start with rig setup.' : s.pairs.length < required ? 'Capture varied poses; validation pairs will be selected automatically.' : c.bars.filter(b => b.label !== 'Tape distance ranges').some(b => b.percent < 70) ? 'Inspect weak coverage bars; add varied poses if useful.' : 'Training goal reached. Fit when ready.';
   $('#review-copy').hidden = !s?.fit_directory || !s?.split_frozen;
   $('#review-copy').disabled = running;
@@ -378,8 +347,14 @@ function renderStatus(data) {
   renderGallery(s, !!frozen);
   const k = s.settings;
   $('#settings-summary').textContent = `${k.baseline_mm} mm nominal · ${k.board_columns} × ${k.board_rows} corners · ${k.square_mm} mm squares · ${k.medium} · ${k.port_layout === 'none' ? 'No port' : k.port_material + ' ' + k.port_thickness_mm + ' mm'}`;
-  $('#test-instruction').textContent = `Use the stationary ${k.known_dimension_mm} mm target at the agreed ${k.test_distance_mm} mm distance. Freeze a fresh pair for every trial. Click A then B in left, then the same A then B in right.`;
-  $('#acceptance').textContent = `D5 held-out geometry · ${s.calibration?.validation.status || 'NOT TESTED'}\nD6 three trials · ${s.d6?.status || 'NOT TESTED'}\nD3 association · BLOCKED\nPool · NOT TESTED`;
+  if (s.calibration) {
+    const validation = s.calibration.validation;
+    $('#acceptance').textContent = validation.threshold_status
+      ? `Alignment on previously checked pairs · ${validation.threshold_status}`
+      : `Alignment on held-out pairs · ${validation.status}`;
+  } else {
+    $('#acceptance').textContent = '';
+  }
   const history = $('#capture-history');
   history.replaceChildren();
   for (const a of [...s.attempts].reverse()) {
@@ -417,18 +392,6 @@ function renderStatus(data) {
     $('#fit-image').src = fileURL(guide);
     $('#fit-image').dataset.file = guide;
   }
-  const trials = $('#trials');
-  trials.replaceChildren();
-  for (const [i, t] of s.trials.entries()) {
-    const row = document.createElement('tr');
-    for (const text of [String(i + 1) + (i >= 3 ? ' · extra' : ''), t.length_mm === undefined ? 'Invalid' : t.length_mm.toFixed(1) + ' mm', t.known_mm + ' mm', t.percent_error === undefined ? t.error : t.percent_error.toFixed(1) + '%', t.status]) {
-      const cell = document.createElement('td');
-      cell.textContent = text;
-      row.append(cell);
-    }
-    trials.append(row);
-  }
-  $('#trial-summary').textContent = s.d6 ? `First-three acceptance run: ${s.d6.status}. ${s.trials.length} total attempts retained. D3 remains BLOCKED.` : 'No trials yet.';
 }
 let galleryKey = '', gallerySession = '';
 
@@ -578,15 +541,17 @@ function fileURL(file) {
 async function refresh() {
   try {
     renderStatus(await request('status'));
+    return true;
   }
   catch (e) {
     $('#connection').textContent = 'Preview server unavailable';
-    notice('Open this wizard through the running preview server. ' + e.message, true);
+    notice(e.message, true);
+    return false;
   }
 }
 
 async function inspect() {
-  if (inspectionBusy || busy || step !== 1 || !statusData?.session || statusData.offline)
+  if (inspectionBusy || busy || page !== 'capture' || !statusData?.session || statusData.offline)
     return;
   const token = generation;
   inspectionBusy = true;
@@ -650,7 +615,7 @@ $('#reprocess').onclick = async () => {
   $('#auto-inspect').checked = false;
   try {
     await action('reprocess', {});
-    notice('Reprocessing existing captures. Original fit and trial records are archived; the held-out split is unchanged.');
+    notice('Reprocessing the saved captures with the same held-out pairs. The previous fit stays in the session archive.');
     await refresh();
   }
   catch (e) {
@@ -683,7 +648,6 @@ async function exportEvidence() {
 }
 $('#download-session').onclick = exportEvidence;
 $('#export').onclick = exportEvidence;
-$('#export-trials').onclick = exportEvidence;
 
 async function loadImage(src) {
   const image = new Image();
@@ -692,87 +656,22 @@ async function loadImage(src) {
   return image;
 }
 
-function draw(canvas, image, selected = [], roi = null) {
+function draw(canvas, image, roi = null) {
   canvas.width = image.naturalWidth;
   canvas.height = image.naturalHeight;
   canvas.style.aspectRatio = String(canvas.width / canvas.height);
   const ctx = canvas.getContext('2d');
   ctx.drawImage(image, 0, 0);
   ctx.strokeStyle = '#98ffe0';
-  ctx.fillStyle = '#98ffe0';
   ctx.lineWidth = 3;
-  ctx.font = '22px system-ui';
   if (roi)
     ctx.strokeRect(...roi);
-  for (const [i, p] of selected.entries()) {
-    ctx.beginPath();
-    ctx.arc(p[0], p[1], 6, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillText(i === 0 ? 'A' : 'B', p[0] + 9, p[1] - 9);
-  }
-  if (selected.length === 2) {
-    ctx.beginPath();
-    ctx.moveTo(...selected[0]);
-    ctx.lineTo(...selected[1]);
-    ctx.stroke();
-  }
 }
 
 function position(canvas, e) {
   const r = canvas.getBoundingClientRect();
   return [Math.max(0, Math.min(canvas.width - 1, (e.clientX - r.left) * canvas.width / r.width)), Math.max(0, Math.min(canvas.height - 1, (e.clientY - r.top) * canvas.height / r.height))];
 }
-$('#freeze-trial').onclick = async () => {
-  resetView();
-  clearTrial();
-  try {
-    if (livePending)
-      await livePending;
-    await request('stop-tracking', {});
-    const frame = await action('live');
-    trialFrame = frame;
-    points = { left: [], right: [] };
-    for (const side of ['left', 'right']) {
-      viewImages['trial-' + side] = await loadImage(frame.images[side]);
-      draw($('#trial-' + side), viewImages['trial-' + side]);
-    }
-    $('#point-count').textContent = 'Click A then B in each image';
-    $('#trial-stationary').checked = false;
-    notice('Pair frozen. Select the identical physical endpoints in each view.');
-  }
-  catch (e) {
-    notice(e.message, true);
-  }
-};
-for (const side of ['left', 'right'])
-  $('#trial-' + side).onclick = e => {
-    if (!trialFrame)
-      return;
-    if (points[side].length >= 2)
-      points[side] = [];
-    points[side].push(position($('#trial-' + side), e));
-    draw($('#trial-' + side), viewImages['trial-' + side], points[side]);
-    $('#point-count').textContent = `Left ${points.left.length}/2 · Right ${points.right.length}/2`;
-  };
-$('#clear-points').onclick = () => {
-  points = { left: [], right: [] };
-  for (const side of ['left', 'right'])
-    if (viewImages['trial-' + side])
-      draw($('#trial-' + side), viewImages['trial-' + side]);
-  $('#point-count').textContent = 'Select 4 endpoints';
-};
-$('#measure').onclick = async () => {
-  try {
-    if (!trialFrame)
-      throw Error('Capture a fresh trial pair first');
-    const result = await action('measure', { frame_id: trialFrame.frame_id, left: points.left, right: points.right, stationary_at_distance: $('#trial-stationary').checked });
-    notice(`Trial saved: ${result.status}${result.length_mm !== undefined ? ' · ' + result.length_mm.toFixed(1) + ' mm · error ' + result.percent_error.toFixed(1) + '%' : ' · ' + result.error}`);
-    await refresh();
-  }
-  catch (e) {
-    notice(e.message, true);
-  }
-};
 const views = $('#views');
 for (const button of $$('[data-view]'))
   button.onclick = () => {
@@ -868,15 +767,15 @@ async function displayFrame(path, data, token) {
   const start = performance.now();
   const frame = await request(path, data);
   const left = await loadImage(frame.images.left);
-  if (generation !== token || step !== 3)
+  if (generation !== token || page !== 'sizing')
     return;
   currentFrame = frame;
-  viewImages.left = left;
+  leftImage = left;
   $('#rect-right').src = frame.images.right;
   $('#disparity-image').src = frame.images.disparity;
   $('#rect-right').hidden = $('#disparity-image').hidden = false;
   showTracking(frame.tracking);
-  draw(canvas, left, [], currentROI);
+  draw(canvas, left, currentROI);
   $('#live-rate').textContent = live ? ((performance.now() - start) / 1000).toFixed(2) + ' s / update' : 'Frozen';
   controls();
 }
@@ -908,7 +807,7 @@ $('#start-live').onclick = async () => {
   freeze();
   try {
     await request('stop-tracking', {});
-    if (!source.value && step === 3)
+    if (!source.value && page === 'sizing')
       liveLoop();
   }
   catch (e) {
@@ -942,7 +841,7 @@ $('#stop-tracking').onclick = async () => {
     controls();
     showTracking();
     if (currentFrame)
-      draw(canvas, viewImages.left);
+      draw(canvas, leftImage);
     notice('Tracking stopped.');
   }
   catch (e) {
@@ -978,7 +877,7 @@ canvas.onpointerdown = e => {
 };
 canvas.onpointermove = e => {
   if (drag?.pointer === e.pointerId)
-    draw(canvas, viewImages.left, [], rectangle(e));
+    draw(canvas, leftImage, rectangle(e));
 };
 canvas.onpointerup = async (e) => {
   if (drag?.pointer !== e.pointerId)
@@ -992,7 +891,7 @@ canvas.onpointerup = async (e) => {
     currentFrame.tracking = result;
     controls();
     showTracking(result);
-    draw(canvas, viewImages.left, [], roi);
+    draw(canvas, leftImage, roi);
     if (track)
       liveLoop();
   }
@@ -1000,7 +899,7 @@ canvas.onpointerup = async (e) => {
     if (token === generation) {
       controls();
       showTracking({...currentFrame.tracking, state: 'frozen'});
-      draw(canvas, viewImages.left, [], currentROI);
+      draw(canvas, leftImage, currentROI);
       notice(e.message, true);
     }
   }
@@ -1010,7 +909,7 @@ canvas.onpointercancel = () => {
   controls();
   if (currentFrame) {
     showTracking({...currentFrame.tracking, state: 'frozen'});
-    draw(canvas, viewImages.left, [], currentROI);
+    draw(canvas, leftImage, currentROI);
   }
 };
 const slider = $('#seek'), index = $('#index'), offset = $('#offset');
@@ -1068,11 +967,12 @@ function renderRecordings(data) {
   $('#record-status').classList.toggle('active', active);
   $('#record-status').textContent = current ?
     current.state + ' · L ' + current.frames.left + ' / R ' + current.frames.right + ' ' + current.error : '';
-  const key = JSON.stringify(data.sessions);
+  const saved = data.sessions.filter(item => !['recording', 'exporting'].includes(item.state));
+  const key = JSON.stringify(saved);
   if (key === recordingKey)
     return;
   recordingKey = key;
-  recordings = data.sessions;
+  recordings = saved;
   const selected = source.value;
   source.replaceChildren(new Option(statusData.offline ? 'Select recording…' : 'Live cameras', ''));
   const list = $('#recordings');
@@ -1089,21 +989,18 @@ function renderRecordings(data) {
       open.textContent = 'Open in sizing';
       open.onclick = () => {
         source.value = item.id;
-        index.value = 1;
-        offset.value = 0;
-        resetView();
-        go(3);
+        $('#recording-library').open = false;
+        source.onchange();
+        source.focus();
       };
       row.append(open);
     }
-    if (!['recording', 'exporting'].includes(item.state)) {
-      for (const name of [...item.videos.map(side => side + '.mp4'), ...(item.frames_zip ? ['frames.zip'] : [])]) {
-        const link = document.createElement('a');
-        link.href = '/download/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(name);
-        link.download = '';
-        link.textContent = name;
-        row.append(link);
-      }
+    for (const name of [...item.videos.map(side => side + '.mp4'), ...(item.frames_zip ? ['frames.zip'] : [])]) {
+      const link = document.createElement('a');
+      link.href = '/download/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(name);
+      link.download = '';
+      link.textContent = name;
+      row.append(link);
     }
     list.append(row);
   }
@@ -1151,25 +1048,15 @@ async function initialize() {
     return;
   }
   await update();
-  let last;
   try {
-    last = localStorage.getItem('ausocean.calibration');
-  }
-  catch { }
-  if (statusData.calibration_loaded)
-    go(3);
-  else if (statusData.session)
-    openCaptureSession();
-  else {
-    if (last && statusData.sessions.some(s => s.fitted && s.id === last))
-      await openSession(last);
-    if (!statusData.session) {
-      const error = message.textContent;
-      go(statusData.offline ? 3 : -1);
-      if (error)
-        notice(error, true);
+    const last = localStorage.getItem('ausocean.calibration');
+    const choices = $('#sessions');
+    if (!choices.value && statusData.sessions.some(item => item.id === last)) {
+      choices.value = last;
+      choices.onchange();
     }
   }
+  catch { }
   if (!statusData.dependencies.available)
     notice(statusData.dependencies.error, true);
   setInterval(update, 1500);
